@@ -17,7 +17,8 @@ import com.htmlplayforge.app.utils.Ui
 
 /** One line of the settings screen. */
 sealed class Row {
-    class Header(val title: String) : Row()
+    /** [key] identifies the section for remembering whether it is collapsed. Tapping toggles it. */
+    class Header(val title: String, val key: String = title, val expanded: Boolean = true, val onToggle: () -> Unit = {}) : Row()
     class Toggle(val title: String, val subtitle: String, val get: () -> Boolean, val set: (Boolean) -> Unit) : Row()
     class Segmented(val title: String, val options: List<Pair<String, String>>, val get: () -> String, val set: (String) -> Unit) : Row()
     class SliderRow(val title: String, val min: Int, val max: Int, val get: () -> Int, val set: (Int) -> Unit) : Row()
@@ -58,8 +59,17 @@ class SettingsAdapter(private var rows: List<Row>, private var theme: AppTheme) 
             is Row.Header -> {
                 val t = Ui.label(c, row.title.uppercase(), 12f, theme.accent)
                 t.typeface = Typeface.DEFAULT_BOLD
-                t.setPadding(pad, pad * 3 / 2, pad, Ui.dp(c, 4))
-                holder.box.addView(t)
+                val line = LinearLayout(c)
+                line.orientation = LinearLayout.HORIZONTAL
+                line.gravity = Gravity.CENTER_VERTICAL
+                line.setPadding(pad, pad * 3 / 2, pad, Ui.dp(c, 4))
+                line.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                val chev = chevron(c)
+                chev.rotation = if (row.expanded) 90f else 0f
+                line.addView(chev)
+                holder.box.addView(line)
+                holder.box.setOnClickListener { row.onToggle() }
+                clickable(holder.box)
             }
             is Row.Toggle -> {
                 val line = textColumn(c, row.title, row.subtitle)

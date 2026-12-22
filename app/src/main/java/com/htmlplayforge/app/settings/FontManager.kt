@@ -19,6 +19,7 @@ object FontManager {
     fun currentLabel(): String = all.firstOrNull { it.id == Prefs.font }?.label ?: all[0].label
 
     fun typeface(context: Context): Typeface {
+        if (ThemeManager.locksFont(ThemeManager.current())) return Typeface.MONOSPACE
         try {
             val id = context.resources.getIdentifier(Prefs.font, "font", context.packageName)
             if (id != 0) {

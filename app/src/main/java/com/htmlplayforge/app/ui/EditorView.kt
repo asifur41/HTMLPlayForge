@@ -40,7 +40,7 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
     private val statusBar = LinearLayout(activity)
     private val statusPos = TextView(activity)
     private val statusSave = TextView(activity)
-    private val undoManager = UndoRedoManager()
+    private var undoManager = UndoRedoManager()
     private var theme: AppTheme = ThemeManager.current()
     private var undoBtn: ImageButton? = null
     private var redoBtn: ImageButton? = null
@@ -268,6 +268,21 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
         updateUndoButtons()
         refreshHints()
     }
+
+    /**
+     * Switches to a different open tab: shows [content] and plugs in [history], the tab's own
+     * undo/redo list, instead of resetting undo. Used only for tabs that already exist.
+     */
+    fun loadTab(content: String, fileName: String?, cursor: Int, history: UndoRedoManager) {
+        editor.lang = Lang.fromFileName(fileName)
+        editor.loadText(content, cursor)
+        undoManager = history
+        updateUndoButtons()
+        refreshHints()
+    }
+
+    /** The cursor position, for saving it into a tab before switching away. */
+    fun currentCursor(): Int = editor.selectionStart.coerceAtLeast(0)
 
     fun undo() {
         val s = undoManager.undo() ?: return

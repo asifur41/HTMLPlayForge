@@ -33,6 +33,11 @@ class ThemeColorsTest {
         assertEquals(0xFFFFE08A.toInt(), ThemeManager.GREENISH.number)
         assertEquals(0xFF1A0A0A.toInt(), ThemeManager.REDDISH.bg)
         assertEquals(0xFFF44336.toInt(), ThemeManager.REDDISH.accent)
-        assertEquals(5, ThemeManager.all.size)
+        assertEquals(6, ThemeManager.all.size)
+    }
+
+    @Test fun classicThemeLocksTheFont() {
+        assertTrue(ThemeManager.locksFont(ThemeManager.CLASSIC))
+        assertFalse(ThemeManager.locksFont(ThemeManager.NIGHT))
     }
 }

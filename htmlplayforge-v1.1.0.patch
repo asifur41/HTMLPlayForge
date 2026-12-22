@@ -1,0 +1,1385 @@
+diff --git a/LICENSES.md b/LICENSES.md
+new file mode 100644
+index 0000000..d3a2a06
+--- /dev/null
++++ b/LICENSES.md
+@@ -0,0 +1,15 @@
++# Open-source licenses
++
++HTMLPlayForge is built with the following open-source components:
++
++| Component | License |
++|---|---|
++| AndroidX (AppCompat, Core, RecyclerView, Activity, WebKit) | Apache License 2.0 |
++| Material Components for Android | Apache License 2.0 |
++| Kotlin Coroutines | Apache License 2.0 |
++| JetBrains Mono, Fira Code, Roboto Mono, Courier Prime fonts | SIL Open Font License 1.1 / Apache License 2.0 |
++
++Full license texts for Apache License 2.0 and the SIL Open Font License 1.1 are available at
++https://www.apache.org/licenses/LICENSE-2.0 and https://openfontlicense.org respectively.
++
++This list is also shown inside the app, under Settings → About and Legal → Open-source licenses.
+diff --git a/PRIVACY.md b/PRIVACY.md
+new file mode 100644
+index 0000000..4be087d
+--- /dev/null
++++ b/PRIVACY.md
+@@ -0,0 +1,16 @@
++# Privacy
++
++HTMLPlayForge does not collect, store or send any personal data.
++
++- No analytics, no ads, no trackers of any kind.
++- No `INTERNET` permission: the app cannot reach the internet, and the live preview only ever
++  loads your own project's files through a local, sandboxed WebView.
++- Your projects, settings and any crash log stay on your phone's storage, inside this app's
++  own private folder.
++- A crash log is created only after a crash, kept on the device, and is only ever sent
++  anywhere if you choose to attach it to a bug report email yourself.
++- Nothing is uploaded when you use Export, Share or Backup: those actions hand a file to
++  Android's own share sheet or file picker, and only go where you send them.
++
++This is also shown inside the app, under Settings → About and Legal → Privacy statement.
++If this ever changes, this file is updated first.
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 51a9fbb..7efd068 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -11,8 +11,8 @@ android {
+         applicationId = "com.htmlplayforge.app"
+         minSdk = 26
+         targetSdk = 34
+-        versionCode = 2
+-        versionName = "1.0.1"
++        versionCode = 3
++        versionName = "1.1.0"
+     }
+ 
+     // Signing values come from environment variables (set by GitHub Actions).
+diff --git a/app/src/main/java/com/htmlplayforge/app/MainActivity.kt b/app/src/main/java/com/htmlplayforge/app/MainActivity.kt
+index 9fb53a0..00d7e1b 100644
+--- a/app/src/main/java/com/htmlplayforge/app/MainActivity.kt
++++ b/app/src/main/java/com/htmlplayforge/app/MainActivity.kt
+@@ -34,6 +34,7 @@ import com.htmlplayforge.app.ui.FlipLayoutView
+ import com.htmlplayforge.app.ui.OnboardingActivity
+ import com.htmlplayforge.app.ui.PaneLayout
+ import com.htmlplayforge.app.ui.PreviewView
++import com.htmlplayforge.app.ui.TabBarView
+ import com.htmlplayforge.app.utils.Async
+ import com.htmlplayforge.app.utils.Prefs
+ import com.htmlplayforge.app.utils.Ui
+@@ -50,11 +51,13 @@ class MainActivity : AppCompatActivity() {
+     private lateinit var root: LinearLayout
+     private lateinit var content: FrameLayout
+     private lateinit var topBar: LinearLayout
++    private lateinit var tabBar: TabBarView
+     private lateinit var fileNameView: TextView
+     private lateinit var dirtyDot: View
+     private lateinit var runBtn: TextView
+     private lateinit var actions: ProjectActions
+     private var shownMode = ""
++    private val tabManager = TabManager()
+ 
+     var projectDir: File? = null
+     var currentFile: File? = null
+@@ -78,11 +81,27 @@ class MainActivity : AppCompatActivity() {
+     private val liveRunnable = Runnable { runPreview(fromRun = false) }
+     private val autosaveRunnable = object : Runnable {
+         override fun run() {
+-            if (dirty && Prefs.autoSave) saveNow(silent = true)
++            if (Prefs.autoSave) autosaveAllTabs()
+             Ui.post(Prefs.autoSaveSeconds * 1000L, this)
+         }
+     }
+ 
++    /** Silently writes every dirty, saved-before tab to disk (not just the one you are looking at). */
++    private fun autosaveAllTabs() {
++        syncActiveTabToModel()
++        for (t in tabManager.tabs) {
++            val f = t.file ?: continue
++            if (!t.dirty) continue
++            val snapshot = t.text
++            Async.run({ fm.writeText(f, snapshot) }) { r ->
++                r.onSuccess {
++                    if (t.text == snapshot) t.dirty = false
++                    if (t === tabManager.active) { dirty = false; refreshTitle() } else rebuildTabBar()
++                }
++            }
++        }
++    }
++
+     // ------------------------------------------------------------ create
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+@@ -148,6 +167,10 @@ class MainActivity : AppCompatActivity() {
+         topBar.addView(runBtn, lp)
+         root.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52)))
+ 
++        tabBar = TabBarView(this)
++        tabBar.applyTheme(appTheme)
++        root.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 40)))
++
+         content = FrameLayout(this)
+         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+         setContentView(root)
+@@ -185,6 +208,8 @@ class MainActivity : AppCompatActivity() {
+         appTheme = ThemeManager.current()
+         ThemeManager.styleWindow(this)
+         applyThemeColors()
++        tabBar.applyTheme(appTheme)
++        rebuildTabBar()
+         editorView.applyTheme(appTheme)
+         editorView.applyPrefs()
+         preview.applyTheme(appTheme)
+@@ -192,17 +217,87 @@ class MainActivity : AppCompatActivity() {
+         if (shownMode != Prefs.layoutMode) attachLayout() else pane.applyTheme(appTheme)
+     }
+ 
++    // -------------------------------------------------------------- tabs
++    private fun rebuildTabBar() {
++        tabBar.render(tabManager.tabs, tabManager.activeIndex, onTap = { i -> switchTab(i) }, onClose = { i -> closeTab(i) })
++    }
++
++    /** Copies the live editor state back into the tab that is currently showing. */
++    private fun syncActiveTabToModel() {
++        val t = tabManager.active ?: return
++        t.text = editorView.text
++        t.cursor = editorView.currentCursor()
++        t.dirty = dirty
++    }
++
++    /** Shows whichever tab is now active (after open/switch/close) in the editor and top bar. */
++    private fun loadActiveTabIntoUi() {
++        val t = tabManager.active ?: return
++        currentFile = t.file
++        projectDir = t.file?.let { projectOf(it) }
++        preview.setProjectRoot(projectDir)
++        preview.clearOverrides()
++        editorView.loadTab(t.text, t.file?.name, t.cursor, t.undo)
++        dirty = t.dirty
++        val f = t.file
++        val proj = projectDir
++        if (f != null && proj != null) { Prefs.lastProject = proj.name; Prefs.lastFile = fm.relativePath(proj, f) }
++        lintLines = emptySet(); runtimeLines.clear(); editorView.setErrorLines(emptySet())
++        refreshTitle()
++    }
++
++    private fun switchTab(index: Int) {
++        if (index == tabManager.activeIndex) return
++        syncActiveTabToModel()
++        tabManager.switchTo(index)
++        loadActiveTabIntoUi()
++    }
++
++    private fun closeTab(index: Int) {
++        if (index == tabManager.activeIndex) syncActiveTabToModel()
++        val tab = tabManager.tabs.getOrNull(index) ?: return
++        val proceed = {
++            tabManager.close(index)
++            if (tabManager.active == null) setUntitled(HELLO) else loadActiveTabIntoUi()
++        }
++        if (tab.dirty) WarningDialog.confirm(this, WarningDialog.DISCARD, "Close") { proceed() } else proceed()
++    }
++
++    /** Used after a rename so the open tab (if any) keeps pointing at the renamed file. */
++    fun renameOpenFile(old: File, updated: File) {
++        tabManager.renameFile(old, updated)
++        if (currentFile?.canonicalPath == old.canonicalPath) currentFile = updated
++        refreshTitle()
++    }
++
++    /** Used after a Save As / rename of an untitled tab, to attach it to a real file on disk. */
++    fun bindActiveTabToFile(target: File) {
++        tabManager.active?.file = target
++        currentFile = target
++        projectDir = projectOf(target)
++        Prefs.lastProject = projectDir?.name ?: ""
++        Prefs.lastFile = projectDir?.let { fm.relativePath(it, target) } ?: ""
++        refreshTitle()
++    }
++
++    /** Closes every open tab under [f] (the file itself, or a project folder that was deleted). */
++    fun closeFilesUnder(f: File) {
++        val wasActivePath = currentFile?.canonicalPath
++        tabManager.closeUnder(f)
++        if (tabManager.active == null) { setUntitled(HELLO); return }
++        val activeStillSame = tabManager.active?.file?.canonicalPath == wasActivePath
++        if (!activeStillSame) loadActiveTabIntoUi() else rebuildTabBar()
++    }
++
+     // ------------------------------------------------------- loading
+     private fun loadInitial(saved: Bundle?) {
+         val savedText = saved?.getString("text")
+         val savedFile = saved?.getString("file")
+         if (saved != null && savedText != null) {
+-            val f = if (savedFile != null) File(savedFile) else null
+-            projectDir = f?.let { projectOf(it) }
+-            currentFile = f?.takeIf { it.isFile }
+-            editorView.setContent(savedText, currentFile?.name)
+-            dirty = saved.getBoolean("dirty", false)
+-            refreshTitle()
++            val f = (if (savedFile != null) File(savedFile) else null)?.takeIf { it.isFile }
++            if (f != null) tabManager.open(f, savedText) else tabManager.openUntitled(savedText)
++            tabManager.active?.let { it.text = savedText; it.dirty = saved.getBoolean("dirty", false) }
++            loadActiveTabIntoUi()
+             return
+         }
+         val last = Prefs.lastFile
+@@ -210,7 +305,7 @@ class MainActivity : AppCompatActivity() {
+         if (last.isNotEmpty() && lastProject.isNotEmpty()) {
+             val proj = File(fm.root, lastProject)
+             val f = fm.resolve(proj, last)
+-            if (f != null && f.isFile) { openFile(f, 0, force = true); return }
++            if (f != null && f.isFile) { openFile(f, 0); return }
+         }
+         val draft = StorageHelper.draftFile(this)
+         if (draft.isFile) {
+@@ -223,13 +318,11 @@ class MainActivity : AppCompatActivity() {
+         Prefs.firstLaunchDone = true
+     }
+ 
++    /** Opens a fresh, file-less tab (used at first launch and when the last tab is closed). */
+     fun setUntitled(text: String) {
+-        currentFile = null
+-        projectDir = null
+-        preview.setProjectRoot(null)
+-        editorView.setContent(text, null, if (text == "<!DOCTYPE html>\n") text.length else 0)
+-        dirty = false
+-        refreshTitle()
++        val tab = tabManager.openUntitled(text)
++        tab.cursor = if (text == "<!DOCTYPE html>\n") text.length else 0
++        loadActiveTabIntoUi()
+     }
+ 
+     fun projectOf(f: File): File? {
+@@ -239,29 +332,31 @@ class MainActivity : AppCompatActivity() {
+         return if (p != null && p.parentFile != null) p else null
+     }
+ 
+-    /** Opens a file in the editor. [line] > 0 jumps to that line. */
++    /**
++     * Opens a file as a tab. [line] > 0 jumps to that line. If the file is already open,
++     * switches to that tab instead of reading it again (your unsaved edits stay as they are).
++     */
+     fun openFile(file: File, line: Int = 0, force: Boolean = false) {
+-        val doOpen = {
+-            Async.run({ fm.readText(file) }) { r ->
+-                r.onSuccess { text ->
+-                    currentFile = file
+-                    projectDir = projectOf(file)
+-                    Prefs.lastProject = projectDir?.name ?: ""
+-                    Prefs.lastFile = projectDir?.let { fm.relativePath(it, file) } ?: ""
+-                    preview.setProjectRoot(projectDir)
+-                    preview.clearOverrides()
+-                    editorView.setContent(text, file.name, if (text == "<!DOCTYPE html>\n") text.length else 0)
+-                    dirty = false
+-                    lintLines = emptySet(); runtimeLines.clear(); editorView.setErrorLines(emptySet())
+-                    refreshTitle()
+-                    if (line > 0) editorView.jumpToLine(line)
+-                    pane.showEditor()
+-                    if (pane !is FlipLayoutView && Prefs.livePreview && !hasRun) runPreview(fromRun = false)
+-                }
+-                r.onFailure { e -> Ui.toast(this, e.message ?: "Could not open the file") }
++        val already = tabManager.indexOfFile(file)
++        if (already >= 0) {
++            syncActiveTabToModel()
++            tabManager.switchTo(already)
++            loadActiveTabIntoUi()
++            if (line > 0) editorView.jumpToLine(line)
++            pane.showEditor()
++            return
++        }
++        Async.run({ fm.readText(file) }) { r ->
++            r.onSuccess { text ->
++                syncActiveTabToModel()
++                tabManager.open(file, text)
++                loadActiveTabIntoUi()
++                if (line > 0) editorView.jumpToLine(line)
++                pane.showEditor()
++                if (pane !is FlipLayoutView && Prefs.livePreview && !hasRun) runPreview(fromRun = false)
+             }
++            r.onFailure { e -> Ui.toast(this, e.message ?: "Could not open the file") }
+         }
+-        if (force) doOpen() else guardUnsaved { doOpen() }
+     }
+ 
+     fun ensureProject(): File {
+@@ -278,6 +373,8 @@ class MainActivity : AppCompatActivity() {
+         fileNameView.text = if (f != null && p != null) fm.relativePath(p, f) else "Untitled"
+         dirtyDot.visibility = if (dirty) View.VISIBLE else View.GONE
+         editorView.setSaveStatus(if (dirty) "Unsaved" else "Saved")
++        tabManager.active?.dirty = dirty
++        if (::tabBar.isInitialized) rebuildTabBar()
+     }
+ 
+     // --------------------------------------------------------- saving
+@@ -314,12 +411,19 @@ class MainActivity : AppCompatActivity() {
+         }
+     }
+ 
++    /** Best-effort synchronous save of every open tab, used while the app is pausing. */
+     private fun saveSync() {
++        syncActiveTabToModel()
+         try {
+-            val f = currentFile
+-            if (f != null) { if (dirty && Prefs.autoSave) { fm.writeText(f, editorView.text); dirty = false } }
+-            else writeDraft()
++            if (Prefs.autoSave) {
++                for (t in tabManager.tabs) {
++                    val f = t.file
++                    if (f != null && t.dirty) { fm.writeText(f, t.text); t.dirty = false }
++                }
++            }
++            if (tabManager.active?.file == null) writeDraft()
+         } catch (t: Throwable) { /* best effort while pausing */ }
++        dirty = tabManager.active?.dirty ?: dirty
+     }
+ 
+     private fun writeDraft() {
+@@ -376,6 +480,12 @@ class MainActivity : AppCompatActivity() {
+             preview.clearOverrides()
+             val rel = fm.relativePath(proj, file)
+             preview.setOverride(rel, text)
++            // Other open tabs of the same project: show their unsaved text too, not just what's on disk.
++            for (t in tabManager.tabs) {
++                val tf = t.file ?: continue
++                if (t === tabManager.active || projectOf(tf)?.canonicalPath != proj.canonicalPath) continue
++                preview.setOverride(fm.relativePath(proj, tf), t.text)
++            }
+             label = rel
+             entry = if (lang == Lang.HTML) rel
+             else if (File(proj, "index.html").isFile) "index.html"
+@@ -436,7 +546,8 @@ class MainActivity : AppCompatActivity() {
+     private fun handleBack() {
+         val p = pane
+         if (p is FlipLayoutView && p.isPreviewShown) { p.showEditor(); return }
+-        val needsWarning = dirty && (currentFile == null || !Prefs.autoSave)
++        syncActiveTabToModel()
++        val needsWarning = tabManager.tabs.any { it.dirty && (it.file == null || !Prefs.autoSave) }
+         if (needsWarning) {
+             WarningDialog.confirm(this, WarningDialog.EXIT, "Exit") { writeDraft(); finish() }
+         } else { saveSync(); finish() }
+diff --git a/app/src/main/java/com/htmlplayforge/app/ProjectActions.kt b/app/src/main/java/com/htmlplayforge/app/ProjectActions.kt
+index 24e652a..5553425 100644
+--- a/app/src/main/java/com/htmlplayforge/app/ProjectActions.kt
++++ b/app/src/main/java/com/htmlplayforge/app/ProjectActions.kt
+@@ -28,47 +28,43 @@ class ProjectActions(private val a: MainActivity) {
+ 
+     // ------------------------------------------------------------ new
+     fun newFile() {
+-        a.guardUnsaved {
+-            Ui.inputDialog(a, "Input file name", "index.html", "", "Create",
+-                { v ->
+-                    val n = FileNames.forNewFile(v)
+-                    if (n == null) "Use letters, numbers, . _ - and space"
+-                    else if (File(a.projectDir ?: fm.root, n).exists() && a.projectDir != null) "'$n' exists"
+-                    else null
+-                },
+-                { v ->
+-                    val name = FileNames.forNewFile(v) ?: return@inputDialog
+-                    val dir = a.ensureProject()
+-                    val f = File(dir, name)
+-                    Async.run({ fm.writeText(f, FileManager.starterText(name)) }) { r ->
+-                        r.onSuccess { a.openFile(f, 0, force = true) }
+-                        r.onFailure { e -> fail(e) }
+-                    }
+-                })
+-        }
++        Ui.inputDialog(a, "Input file name", "index.html", "", "Create",
++            { v ->
++                val n = FileNames.forNewFile(v)
++                if (n == null) "Use letters, numbers, . _ - and space"
++                else if (File(a.projectDir ?: fm.root, n).exists() && a.projectDir != null) "'$n' exists"
++                else null
++            },
++            { v ->
++                val name = FileNames.forNewFile(v) ?: return@inputDialog
++                val dir = a.ensureProject()
++                val f = File(dir, name)
++                Async.run({ fm.writeText(f, FileManager.starterText(name)) }) { r ->
++                    r.onSuccess { a.openFile(f, 0, force = true) }
++                    r.onFailure { e -> fail(e) }
++                }
++            })
+     }
+ 
+     fun newProject() {
+-        a.guardUnsaved {
+-            Ui.inputDialog(a, "New project", "Project name", "", "Create",
+-                { v ->
+-                    val n = FileNames.forProject(v)
+-                    if (n == null) "Use letters, numbers, . _ - and space"
+-                    else if (File(fm.root, n).exists()) "'$n' exists"
+-                    else null
+-                },
+-                { v ->
+-                    Async.run({
+-                        val dir = fm.createProject(v)
+-                        val index = File(dir, "index.html")
+-                        fm.writeText(index, MainActivity.HELLO)
+-                        index
+-                    }) { r ->
+-                        r.onSuccess { a.openFile(it, 0, force = true) }
+-                        r.onFailure { e -> fail(e) }
+-                    }
+-                })
+-        }
++        Ui.inputDialog(a, "New project", "Project name", "", "Create",
++            { v ->
++                val n = FileNames.forProject(v)
++                if (n == null) "Use letters, numbers, . _ - and space"
++                else if (File(fm.root, n).exists()) "'$n' exists"
++                else null
++            },
++            { v ->
++                Async.run({
++                    val dir = fm.createProject(v)
++                    val index = File(dir, "index.html")
++                    fm.writeText(index, MainActivity.HELLO)
++                    index
++                }) { r ->
++                    r.onSuccess { a.openFile(it, 0, force = true) }
++                    r.onFailure { e -> fail(e) }
++                }
++            })
+     }
+ 
+     // ----------------------------------------------------------- open
+@@ -76,13 +72,8 @@ class ProjectActions(private val a: MainActivity) {
+         FileBrowser(
+             a, fm, ThemeManager.current(), a.projectDir,
+             onOpenFile = { f -> a.openFile(f) },
+-            onRenamed = { old, new ->
+-                if (a.currentFile?.canonicalPath == old.canonicalPath) { a.currentFile = new; a.refreshTitle() }
+-            },
+-            onDeleted = { f ->
+-                val cur = a.currentFile
+-                if (cur != null && cur.canonicalPath.startsWith(f.canonicalPath)) { a.currentFile = null; a.refreshTitle() }
+-            },
++            onRenamed = { old, new -> a.renameOpenFile(old, new) },
++            onDeleted = { f -> a.closeFilesUnder(f) },
+             onImportFile = { importFile(arrayOf("text/*", "application/json", "image/svg+xml", "application/octet-stream"), false) },
+             onImportZip = { importZip() },
+             onAddAsset = { importFile(arrayOf("image/*"), true) }
+@@ -106,8 +97,8 @@ class ProjectActions(private val a: MainActivity) {
+             dest
+         }) { r ->
+             r.onSuccess { f ->
+-                if (a.projectDir == null) a.guardUnsaved { a.openFile(f, 0, force = true) }
+-                else if (!asset && FileNames.isTextFile(f.name)) a.guardUnsaved { a.openFile(f, 0, force = true) }
++                if (a.projectDir == null) a.openFile(f, 0, force = true)
++                else if (!asset && FileNames.isTextFile(f.name)) a.openFile(f, 0, force = true)
+                 else Ui.toast(a, "Added ${f.name}")
+             }
+             r.onFailure { e -> fail(e) }
+@@ -123,7 +114,7 @@ class ProjectActions(private val a: MainActivity) {
+                 fm.firstHtml(dir) ?: dir.listFiles()?.firstOrNull { it.isFile }
+             }) { r ->
+                 r.onSuccess { f ->
+-                    if (f != null) a.guardUnsaved { a.openFile(f, 0, force = true) } else Ui.toast(a, "ZIP imported")
++                    if (f != null) a.openFile(f, 0, force = true) else Ui.toast(a, "ZIP imported")
+                 }
+                 r.onFailure { e ->
+                     MaterialAlertDialogBuilder(a).setTitle("Could not import").setMessage(e.message ?: "Bad ZIP").setPositiveButton("OK", null).show()
+@@ -142,10 +133,8 @@ class ProjectActions(private val a: MainActivity) {
+             .setItems(list.map { it.title }.toTypedArray()) { _, i ->
+                 val s = list[i]
+                 val dest = File(fm.root, s.folder)
+-                a.guardUnsaved {
+-                    if (dest.exists()) WarningDialog.confirm(a, WarningDialog.overwrite(s.folder), "Overwrite") { installSample(s) }
+-                    else installSample(s)
+-                }
++                if (dest.exists()) WarningDialog.confirm(a, WarningDialog.overwrite(s.folder), "Overwrite") { installSample(s) }
++                else installSample(s)
+             }
+             .setNegativeButton("Cancel", null)
+             .show()
+@@ -179,9 +168,8 @@ class ProjectActions(private val a: MainActivity) {
+                 WarningDialog.confirm(a, WarningDialog.rename(cur.name), "Rename") {
+                     Async.run({ fm.rename(cur, v) }) { r ->
+                         r.onSuccess { n ->
+-                            a.currentFile = n
++                            a.renameOpenFile(cur, n)
+                             a.editorView.editor.lang = Lang.fromFileName(n.name)
+-                            a.refreshTitle()
+                         }
+                         r.onFailure { e -> fail(e) }
+                     }
+@@ -200,7 +188,7 @@ class ProjectActions(private val a: MainActivity) {
+                     val text = a.editorView.text
+                     Async.run({ fm.writeText(target, text) }) { r ->
+                         r.onSuccess {
+-                            a.currentFile = target
++                            a.bindActiveTabToFile(target)
+                             a.editorView.editor.lang = Lang.fromFileName(name)
+                             a.markClean()
+                             Ui.toast(a, "Saved $name")
+diff --git a/app/src/main/java/com/htmlplayforge/app/TabManager.kt b/app/src/main/java/com/htmlplayforge/app/TabManager.kt
+new file mode 100644
+index 0000000..d0d0b45
+--- /dev/null
++++ b/app/src/main/java/com/htmlplayforge/app/TabManager.kt
+@@ -0,0 +1,89 @@
++package com.htmlplayforge.app
++
++import com.htmlplayforge.app.editor.EditState
++import com.htmlplayforge.app.editor.UndoRedoManager
++import java.io.File
++
++/**
++ * One open file. Holds its own text, cursor, dirty flag and undo history so switching
++ * tabs never loses unsaved work. [file] is null for an "Untitled" tab not yet saved anywhere.
++ */
++class EditorTab(
++    var file: File?,
++    var text: String,
++    var cursor: Int = 0,
++    var dirty: Boolean = false,
++    val undo: UndoRedoManager = UndoRedoManager()
++) {
++    val displayName: String get() = file?.name ?: "Untitled"
++}
++
++/**
++ * Keeps the list of open tabs. Pure bookkeeping, no Android views: MainActivity reads
++ * this to decide what the editor and preview should show.
++ */
++class TabManager(private val maxTabs: Int = 8) {
++    val tabs = ArrayList<EditorTab>()
++    var activeIndex = -1
++        private set
++
++    val active: EditorTab? get() = tabs.getOrNull(activeIndex)
++
++    fun indexOfFile(file: File): Int = tabs.indexOfFirst { it.file?.canonicalPath == file.canonicalPath }
++
++    /** Opens [file] as a new tab (or switches to it if it is already open) and makes it active. */
++    fun open(file: File, text: String): EditorTab {
++        val existing = indexOfFile(file)
++        if (existing >= 0) { activeIndex = existing; return tabs[existing] }
++        val tab = EditorTab(file, text)
++        tab.undo.reset(EditState(text, 0))
++        if (tabs.size >= maxTabs) {
++            // Drop the oldest tab that is not dirty; if every tab is dirty, drop the oldest one anyway.
++            val drop = tabs.indexOfFirst { !it.dirty }.let { if (it >= 0) it else 0 }
++            tabs.removeAt(drop)
++            if (activeIndex > drop) activeIndex--
++        }
++        tabs.add(tab)
++        activeIndex = tabs.size - 1
++        return tab
++    }
++
++    /** Opens a fresh tab not tied to any file ("Untitled"). */
++    fun openUntitled(text: String): EditorTab {
++        val tab = EditorTab(null, text)
++        tab.undo.reset(EditState(text, 0))
++        tabs.add(tab)
++        activeIndex = tabs.size - 1
++        return tab
++    }
++
++    fun switchTo(index: Int) { if (index in tabs.indices) activeIndex = index }
++
++    /** Removes the tab at [index]. A neighbour becomes active, or none if the list is now empty. */
++    fun close(index: Int) {
++        if (index !in tabs.indices) return
++        tabs.removeAt(index)
++        if (tabs.isEmpty()) { activeIndex = -1; return }
++        activeIndex = when {
++            activeIndex > index -> activeIndex - 1
++            activeIndex == index -> index.coerceAtMost(tabs.size - 1)
++            else -> activeIndex
++        }
++    }
++
++    /** Called after a file is renamed on disk, so its open tab (if any) keeps pointing at it. */
++    fun renameFile(old: File, updated: File) {
++        tabs.firstOrNull { it.file?.canonicalPath == old.canonicalPath }?.file = updated
++    }
++
++    /** Closes any open tab whose file is [file] or lives inside it (used when a file or project is deleted). */
++    fun closeUnder(file: File) {
++        val path = file.canonicalPath
++        var i = 0
++        while (i < tabs.size) {
++            val f = tabs[i].file
++            if (f != null && (f.canonicalPath == path || f.canonicalPath.startsWith(path + File.separator))) close(i)
++            else i++
++        }
++    }
++}
+diff --git a/app/src/main/java/com/htmlplayforge/app/editor/CodeHints.kt b/app/src/main/java/com/htmlplayforge/app/editor/CodeHints.kt
+index 716bb7a..4d87ef2 100644
+--- a/app/src/main/java/com/htmlplayforge/app/editor/CodeHints.kt
++++ b/app/src/main/java/com/htmlplayforge/app/editor/CodeHints.kt
+@@ -52,6 +52,31 @@ object CodeHints {
+         "textContent" to 0
+     )
+ 
++    private val JS_DECL = Regex("\\b(?:function|class)\\s+([A-Za-z_$][A-Za-z0-9_$]*)|\\b(?:const|let|var)\\s+([A-Za-z_$][A-Za-z0-9_$]*)")
++    private val CLASS_ATTR = Regex("class\\s*=\\s*\"([^\"]*)\"")
++    private val ID_ATTR = Regex("\\bid\\s*=\\s*\"([^\"]*)\"")
++
++    /** Names already used in this file (JS: declared function/variable/class names). */
++    private fun jsLocalNames(text: String): List<String> {
++        val out = LinkedHashSet<String>()
++        for (m in JS_DECL.findAll(text)) (m.groupValues[1].ifEmpty { m.groupValues[2] }).let { if (it.isNotEmpty()) out.add(it) }
++        return out.toList()
++    }
++
++    /** class="..." values already used anywhere in this HTML file, each as one token. */
++    private fun htmlClassNames(text: String): List<String> {
++        val out = LinkedHashSet<String>()
++        for (m in CLASS_ATTR.findAll(text)) for (c in m.groupValues[1].split(' ')) if (c.isNotBlank()) out.add(c)
++        return out.toList()
++    }
++
++    /** id="..." values already used anywhere in this HTML file. */
++    private fun htmlIdNames(text: String): List<String> {
++        val out = LinkedHashSet<String>()
++        for (m in ID_ATTR.findAll(text)) m.groupValues[1].takeIf { it.isNotBlank() }?.let { out.add(it) }
++        return out.toList()
++    }
++
+     fun isWordChar(c: Char) = c.isLetterOrDigit() || c == '-' || c == '_' || c == '.'
+ 
+     fun suggest(text: String, cursor: Int, lang: Lang): List<Hint> {
+@@ -61,7 +86,7 @@ object CodeHints {
+             when (lang) {
+                 Lang.HTML -> htmlHints(text, cursor, word)
+                 Lang.CSS -> cssHints(text, cursor, word)
+-                Lang.JS -> jsHints(word)
++                Lang.JS -> jsHints(word, text)
+                 else -> emptyList()
+             }.take(14)
+         } catch (t: Throwable) {
+@@ -88,6 +113,11 @@ object CodeHints {
+                     else Hint(it, "$it></$it>", it.length + 3, w.length)
+                 }
+             }
++            // Inside class="..." or id="..." (already past the opening quote)? Suggest names already used.
++            val inClass = Regex("class\\s*=\\s*\"[^\"]*$").containsMatchIn(inside)
++            val inId = Regex("\\bid\\s*=\\s*\"[^\"]*$").containsMatchIn(inside)
++            if (inClass) return htmlClassNames(text).filter { it.startsWith(word, true) && it != word }.map { Hint(it, it, 0, word.length) }
++            if (inId) return htmlIdNames(text).filter { it.startsWith(word, true) && it != word }.map { Hint(it, it, 0, word.length) }
+             return ATTRS.filter { it.startsWith(word, true) && it != word }.map {
+                 if (it.endsWith("-")) Hint(it, it, 0, word.length) else Hint(it, "$it=\"\"", 1, word.length)
+             }
+@@ -99,7 +129,7 @@ object CodeHints {
+         if (ls >= 0 && ls > le && before.indexOf('>', ls) >= 0) return cssHints(text, cursor, word)
+         val js = before.lastIndexOf("<script", ignoreCase = true)
+         val je = before.lastIndexOf("</script", ignoreCase = true)
+-        if (js >= 0 && js > je && before.indexOf('>', js) >= 0) return jsHints(word)
++        if (js >= 0 && js > je && before.indexOf('>', js) >= 0) return jsHints(word, text)
+         return emptyList()
+     }
+ 
+@@ -116,11 +146,13 @@ object CodeHints {
+         else CSS_PROPS.filter { it.startsWith(word, true) && it != word }.map { Hint(it, "$it: ;", 1, word.length) }
+     }
+ 
+-    private fun jsHints(word: String): List<Hint> {
++    private fun jsHints(word: String, text: String): List<Hint> {
+         if (word.isEmpty()) return emptyList()
+         val out = ArrayList<Hint>()
+         for (k in JS_WORDS) if (k.startsWith(word, true) && k != word) out.add(Hint(k, "$k ", 0, word.length))
+         for ((c, back) in JS_CALLS) if (c.startsWith(word, true) && c != word) out.add(Hint(c.substringBefore('('), c, back, word.length))
++        // Names already declared in this file (function/class/const/let/var), so far-away code reuses them easily.
++        for (n in jsLocalNames(text)) if (n.startsWith(word, true) && n != word && out.none { it.label == n }) out.add(Hint(n, n, 0, word.length))
+         return out
+     }
+ }
+diff --git a/app/src/main/java/com/htmlplayforge/app/files/BackupManager.kt b/app/src/main/java/com/htmlplayforge/app/files/BackupManager.kt
+new file mode 100644
+index 0000000..85a52b2
+--- /dev/null
++++ b/app/src/main/java/com/htmlplayforge/app/files/BackupManager.kt
+@@ -0,0 +1,55 @@
++package com.htmlplayforge.app.files
++
++import java.io.File
++import java.io.InputStream
++import java.io.OutputStream
++
++/** Backs up every project into one ZIP, and restores every project from one. */
++object BackupManager {
++    enum class Clash { KEEP_BOTH, REPLACE }
++
++    /** Zips the whole projects folder (every project, in one file). */
++    fun backupAll(fm: FileManager, out: OutputStream) {
++        ZipTools.zipDirectory(fm.root, out)
++    }
++
++    /**
++     * Restores a backup ZIP made by [backupAll]. Unpacks into [tempDir] first, then copies each
++     * top-level project into the real projects folder, using [clash] whenever a project with the
++     * same name already exists. Returns how many projects were restored.
++     */
++    fun restoreAll(fm: FileManager, input: InputStream, tempDir: File, clash: Clash): Int {
++        tempDir.deleteRecursively()
++        try {
++            ZipTools.unzipSafely(input, tempDir)
++            var count = 0
++            val kids = tempDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
++            for (src in kids) {
++                var target = File(fm.root, src.name)
++                if (target.exists()) {
++                    when (clash) {
++                        Clash.REPLACE -> fm.delete(target)
++                        Clash.KEEP_BOTH -> target = File(fm.root, fm.uniqueProjectName(src.name))
++                    }
++                }
++                fm.copyDir(src, target)
++                count++
++            }
++            return count
++        } finally {
++            tempDir.deleteRecursively()
++        }
++    }
++
++    /** Deletes the cache folder (preview share images, temp files). Safe to call any time. */
++    fun clearTempFiles(cacheDir: File): Boolean {
++        var ok = true
++        cacheDir.listFiles()?.forEach { if (!it.deleteRecursively()) ok = false }
++        return ok
++    }
++
++    /** Deletes every project. Does not touch settings. Used by "Delete all app data". */
++    fun deleteAllProjects(fm: FileManager) {
++        fm.root.listFiles()?.forEach { fm.delete(it) }
++    }
++}
+diff --git a/app/src/main/java/com/htmlplayforge/app/settings/FontManager.kt b/app/src/main/java/com/htmlplayforge/app/settings/FontManager.kt
+index 125999b..6ca104b 100644
+--- a/app/src/main/java/com/htmlplayforge/app/settings/FontManager.kt
++++ b/app/src/main/java/com/htmlplayforge/app/settings/FontManager.kt
+@@ -19,6 +19,7 @@ object FontManager {
+     fun currentLabel(): String = all.firstOrNull { it.id == Prefs.font }?.label ?: all[0].label
+ 
+     fun typeface(context: Context): Typeface {
++        if (ThemeManager.locksFont(ThemeManager.current())) return Typeface.MONOSPACE
+         try {
+             val id = context.resources.getIdentifier(Prefs.font, "font", context.packageName)
+             if (id != 0) {
+diff --git a/app/src/main/java/com/htmlplayforge/app/settings/LegalText.kt b/app/src/main/java/com/htmlplayforge/app/settings/LegalText.kt
+new file mode 100644
+index 0000000..8662539
+--- /dev/null
++++ b/app/src/main/java/com/htmlplayforge/app/settings/LegalText.kt
+@@ -0,0 +1,22 @@
++package com.htmlplayforge.app.settings
++
++/** Static text for the in-app Privacy and Licenses screens. Mirrors PRIVACY.md and LICENSES.md in the repo. */
++object LegalText {
++    const val PRIVACY = "HTMLPlayForge does not collect, store or send any personal data.\n\n" +
++        "• No analytics, no ads, no trackers of any kind.\n" +
++        "• No INTERNET permission: the app cannot reach the internet, and the preview only ever loads your own project files.\n" +
++        "• Your projects, settings and any crash log stay on your phone's storage, inside this app's own folder.\n" +
++        "• A crash log is created only after a crash, kept on the device, and is only ever sent anywhere if you choose " +
++        "to attach it to a bug report email yourself.\n" +
++        "• Nothing is uploaded when you use Export, Share or Backup: those actions hand a file to Android's own " +
++        "share sheet or file picker, and only go where you send them.\n\n" +
++        "If this ever changes, this screen and PRIVACY.md in the project's source code will be updated first."
++
++    const val LICENSES = "HTMLPlayForge is built with the following open-source components:\n\n" +
++        "• AndroidX (AppCompat, Core, RecyclerView, Activity, WebKit) — Apache License 2.0\n" +
++        "• Material Components for Android — Apache License 2.0\n" +
++        "• Kotlin Coroutines — Apache License 2.0\n" +
++        "• JetBrains Mono, Fira Code, Roboto Mono, Courier Prime fonts — SIL Open Font License 1.1 / Apache License 2.0\n\n" +
++        "Full license texts are included in LICENSES.md in the project's source code, alongside this app's own source, " +
++        "which is open as well."
++}
+diff --git a/app/src/main/java/com/htmlplayforge/app/settings/SettingsActivity.kt b/app/src/main/java/com/htmlplayforge/app/settings/SettingsActivity.kt
+index 03223f5..0fd8e3f 100644
+--- a/app/src/main/java/com/htmlplayforge/app/settings/SettingsActivity.kt
++++ b/app/src/main/java/com/htmlplayforge/app/settings/SettingsActivity.kt
+@@ -1,26 +1,50 @@
+ package com.htmlplayforge.app.settings
+ 
++import android.net.Uri
+ import android.os.Bundle
++import android.os.CountDownTimer
+ import android.view.Gravity
+ import android.view.ViewGroup
+ import android.widget.LinearLayout
+ import android.widget.TextView
++import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.appcompat.app.AppCompatActivity
+ import androidx.recyclerview.widget.LinearLayoutManager
+ import androidx.recyclerview.widget.RecyclerView
+ import com.google.android.material.dialog.MaterialAlertDialogBuilder
+ import com.htmlplayforge.app.R
++import com.htmlplayforge.app.files.BackupManager
++import com.htmlplayforge.app.files.FileManager
++import com.htmlplayforge.app.files.StorageHelper
++import com.htmlplayforge.app.ui.CreateDocContract
+ import com.htmlplayforge.app.ui.OnboardingActivity
++import com.htmlplayforge.app.utils.Async
+ import com.htmlplayforge.app.utils.BugReport
+ import com.htmlplayforge.app.utils.LinkOpener
+ import com.htmlplayforge.app.utils.Prefs
+ import com.htmlplayforge.app.utils.Ui
++import java.io.File
+ 
+ class SettingsActivity : AppCompatActivity() {
+     private lateinit var adapter: SettingsAdapter
++    private lateinit var fm: FileManager
++    private var deleteCountdown: CountDownTimer? = null
++    private var deleteDialog: androidx.appcompat.app.AlertDialog? = null
++
++    private var pendingBackup: ((Uri) -> Unit)? = null
++    private val createDoc = registerForActivityResult(CreateDocContract()) { uri ->
++        val a = pendingBackup; pendingBackup = null
++        if (uri != null && a != null) a(uri)
++    }
++    private var pendingRestore: ((Uri) -> Unit)? = null
++    private val openDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
++        val a = pendingRestore; pendingRestore = null
++        if (uri != null && a != null) a(uri)
++    }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        fm = StorageHelper.fileManager(this)
+         val t = ThemeManager.current()
+         ThemeManager.styleWindow(this)
+ 
+@@ -51,6 +75,15 @@ class SettingsActivity : AppCompatActivity() {
+ 
+     private fun refresh() { adapter.update(buildRows(), ThemeManager.current()) }
+ 
++    override fun onStop() {
++        super.onStop()
++        // "Delete all app data" never finishes just because the person left this screen.
++        deleteCountdown?.cancel()
++        deleteCountdown = null
++        deleteDialog?.dismiss()
++        deleteDialog = null
++    }
++
+     private fun pick(title: String, labels: List<String>, current: Int, onPick: (Int) -> Unit) {
+         MaterialAlertDialogBuilder(this)
+             .setTitle(title)
+@@ -59,81 +92,133 @@ class SettingsActivity : AppCompatActivity() {
+             .show()
+     }
+ 
++    /** One collapsible group of rows: a Header the person can tap, plus its body when expanded. */
++    private fun MutableList<Row>.section(key: String, title: String, body: () -> List<Row>) {
++        val expanded = !Prefs.isSectionCollapsed(key)
++        add(Row.Header(title, key, expanded) { Prefs.setSectionCollapsed(key, expanded); refresh() })
++        if (expanded) addAll(body())
++    }
++
+     private fun buildRows(): List<Row> {
+         val rows = ArrayList<Row>()
+-        rows.add(Row.Header("Appearance"))
+-        rows.add(Row.Segmented("Layout mode", listOf("Split" to LayoutModeManager.SPLIT, "Flip" to LayoutModeManager.FLIP),
+-            { Prefs.layoutMode }, { LayoutModeManager.set(it) }))
+-        rows.add(Row.Choice("Theme", { ThemeManager.current().name }) {
+-            val all = ThemeManager.all
+-            pick("Theme", all.map { it.name }, all.indexOfFirst { it.id == Prefs.theme }) { i ->
+-                Prefs.theme = all[i].id
+-                ThemeManager.applyNightMode()
+-                recreate()
+-            }
+-        })
+-        rows.add(Row.Choice("Font family", { FontManager.currentLabel() }) {
+-            val all = FontManager.all
+-            pick("Font family", all.map { it.label }, all.indexOfFirst { it.id == Prefs.font }) { i ->
+-                Prefs.font = all[i].id
+-                refresh()
+-            }
+-        })
+-        rows.add(Row.SliderRow("Font size", 12, 28, { Prefs.fontSize }, { Prefs.fontSize = it }))
+-
+-        rows.add(Row.Header("Editor"))
+-        rows.add(Row.Toggle("Syntax highlighting", "Colour tags, strings and comments", { Prefs.highlighting }, { Prefs.highlighting = it }))
+-        rows.add(Row.Toggle("Auto-format on Run", "Tidy the code before every Run", { Prefs.autoFormatOnRun }, { Prefs.autoFormatOnRun = it }))
+-        rows.add(Row.Toggle("Line numbers", "Show numbers next to the code", { Prefs.lineNumbers }, { Prefs.lineNumbers = it }))
+-        rows.add(Row.Toggle("Symbol panel", "Keys for < > { } and more", { Prefs.symbolPanel }, { Prefs.symbolPanel = it }))
+-        rows.add(Row.Toggle("Word wrap", "Long lines continue on the next line", { Prefs.wordWrap }, { Prefs.wordWrap = it }))
+-        rows.add(Row.Toggle("Auto-close tags", "Typing > adds the closing tag", { Prefs.autoCloseTags }, { Prefs.autoCloseTags = it }))
+-        rows.add(Row.Toggle("Auto-close brackets", "Add the closing bracket or quote", { Prefs.autoCloseBrackets }, { Prefs.autoCloseBrackets = it }))
+-
+-        rows.add(Row.Header("Preview"))
+-        rows.add(Row.Toggle("Live preview", "Refresh shortly after you stop typing", { Prefs.livePreview }, { Prefs.livePreview = it }))
+-        rows.add(Row.Toggle("Run JavaScript", "Turn off to block scripts in the preview", { Prefs.runJavaScript }, { Prefs.runJavaScript = it }))
+-        rows.add(Row.Toggle("Show console", "Show messages and errors under the preview", { Prefs.showConsole }, { Prefs.showConsole = it }))
+-        rows.add(Row.Choice("Default device width", { if (Prefs.deviceWidth == 0) "Fit" else "${Prefs.deviceWidth} dp" }) {
+-            val values = listOf(0, 360, 412, 768, 1024)
+-            pick("Device width", values.map { if (it == 0) "Fit" else "$it dp" }, values.indexOf(Prefs.deviceWidth)) { i ->
+-                Prefs.deviceWidth = values[i]; refresh()
+-            }
+-        })
+-        rows.add(Row.Link("Clear preview data", "Delete saved data of your pages (localStorage, cookies)") { clearPreviewData() })
+-        rows.add(Row.Toggle("Ask before opening a link", "Ask first when a page link opens the browser", { Prefs.askBeforeLink }, { Prefs.askBeforeLink = it }))
+-
+-        rows.add(Row.Header("Auto-save"))
+-        rows.add(Row.Toggle("Auto-save", "Save the open file while you type", { Prefs.autoSave }, { Prefs.autoSave = it }))
+-        rows.add(Row.Choice("Auto-save interval", { "${Prefs.autoSaveSeconds} seconds" }) {
+-            val values = listOf(3, 5, 10)
+-            pick("Interval", values.map { "$it seconds" }, values.indexOf(Prefs.autoSaveSeconds)) { i ->
+-                Prefs.autoSaveSeconds = values[i]; refresh()
++        val locksFont = ThemeManager.locksFont(ThemeManager.current())
++
++        rows.section("appearance", "Appearance") {
++            val list = ArrayList<Row>()
++            list.add(Row.Segmented("Layout mode", listOf("Split" to LayoutModeManager.SPLIT, "Flip" to LayoutModeManager.FLIP),
++                { Prefs.layoutMode }, { LayoutModeManager.set(it) }))
++            list.add(Row.Choice("Theme", { ThemeManager.current().name }) {
++                val all = ThemeManager.all
++                pick("Theme", all.map { it.name }, all.indexOfFirst { it.id == Prefs.theme }) { i ->
++                    Prefs.theme = all[i].id
++                    ThemeManager.applyNightMode()
++                    recreate()
++                }
++            })
++            if (locksFont) {
++                list.add(Row.Info("Font family", "Fixed by the Classic theme"))
++                list.add(Row.Info("Font size", "Fixed by the Classic theme"))
++            } else {
++                list.add(Row.Choice("Font family", { FontManager.currentLabel() }) {
++                    val all = FontManager.all
++                    pick("Font family", all.map { it.label }, all.indexOfFirst { it.id == Prefs.font }) { i ->
++                        Prefs.font = all[i].id
++                        refresh()
++                    }
++                })
++                list.add(Row.SliderRow("Font size", 12, 28, { Prefs.fontSize }, { Prefs.fontSize = it }))
+             }
+-        })
+-
+-        rows.add(Row.Header("Developer"))
+-        rows.add(Row.Info("Name", LinkOpener.DEVELOPER_NAME))
+-        rows.add(Row.Link("Email", LinkOpener.EMAIL) { LinkOpener.email(this, "HTMLPlayForge", "") })
+-        rows.add(Row.Info("Country", LinkOpener.COUNTRY))
+-        rows.add(Row.Link("Website", "Open the developer website") { LinkOpener.open(this, LinkOpener.WEBSITE) })
+-
+-        rows.add(Row.Header("Support"))
+-        rows.add(Row.Link("Join Community", "Meet other users") { LinkOpener.open(this, LinkOpener.COMMUNITY) })
+-        rows.add(Row.Link("Download the latest APK", "Get the newest version") { LinkOpener.open(this, LinkOpener.APK_DOWNLOAD) })
+-        rows.add(Row.Link("Visit GitHub releases", "See all versions") { LinkOpener.open(this, LinkOpener.RELEASES) })
+-        rows.add(Row.Link("Leave a review", "Tell others what you think") { LinkOpener.open(this, LinkOpener.REVIEW) })
+-        rows.add(Row.Link("Report a Bug", "Send an email with details") { BugReport.send(this) })
+-        rows.add(Row.Link("Donate", "Support the work") { LinkOpener.open(this, LinkOpener.DONATE) })
+-        rows.add(Row.Link("Replay tutorial", "Show the intro screens again") {
+-            startActivity(android.content.Intent(this, OnboardingActivity::class.java))
+-        })
+-
+-        rows.add(Row.Header("Version"))
++            list
++        }
++
++        rows.section("editor", "Editor") {
++            listOf(
++                Row.Toggle("Syntax highlighting", "Colour tags, strings and comments", { Prefs.highlighting }, { Prefs.highlighting = it }),
++                Row.Toggle("Auto-format on Run", "Tidy the code before every Run", { Prefs.autoFormatOnRun }, { Prefs.autoFormatOnRun = it }),
++                Row.Toggle("Line numbers", "Show numbers next to the code", { Prefs.lineNumbers }, { Prefs.lineNumbers = it }),
++                Row.Toggle("Symbol panel", "Keys for < > { } and more", { Prefs.symbolPanel }, { Prefs.symbolPanel = it }),
++                Row.Toggle("Word wrap", "Long lines continue on the next line", { Prefs.wordWrap }, { Prefs.wordWrap = it }),
++                Row.Toggle("Auto-close tags", "Typing > adds the closing tag", { Prefs.autoCloseTags }, { Prefs.autoCloseTags = it }),
++                Row.Toggle("Auto-close brackets", "Add the closing bracket or quote", { Prefs.autoCloseBrackets }, { Prefs.autoCloseBrackets = it })
++            )
++        }
++
++        rows.section("preview", "Preview") {
++            val list = ArrayList<Row>()
++            list.add(Row.Toggle("Live preview", "Refresh shortly after you stop typing", { Prefs.livePreview }, { Prefs.livePreview = it }))
++            list.add(Row.Toggle("Run JavaScript", "Turn off to block scripts in the preview", { Prefs.runJavaScript }, { Prefs.runJavaScript = it }))
++            list.add(Row.Toggle("Show console", "Show messages and errors under the preview", { Prefs.showConsole }, { Prefs.showConsole = it }))
++            list.add(Row.Choice("Default device width", { if (Prefs.deviceWidth == 0) "Fit" else "${Prefs.deviceWidth} dp" }) {
++                val values = listOf(0, 360, 412, 768, 1024)
++                pick("Device width", values.map { if (it == 0) "Fit" else "$it dp" }, values.indexOf(Prefs.deviceWidth)) { i ->
++                    Prefs.deviceWidth = values[i]; refresh()
++                }
++            })
++            list.add(Row.Link("Clear preview data", "Delete saved data of your pages (localStorage, cookies)") { clearPreviewData() })
++            list.add(Row.Toggle("Ask before opening a link", "Ask first when a page link opens the browser", { Prefs.askBeforeLink }, { Prefs.askBeforeLink = it }))
++            list
++        }
++
++        rows.section("autosave", "Auto-save") {
++            listOf(
++                Row.Toggle("Auto-save", "Save every open file while you type", { Prefs.autoSave }, { Prefs.autoSave = it }),
++                Row.Choice("Auto-save interval", { "${Prefs.autoSaveSeconds} seconds" }) {
++                    val values = listOf(3, 5, 10)
++                    pick("Interval", values.map { "$it seconds" }, values.indexOf(Prefs.autoSaveSeconds)) { i ->
++                        Prefs.autoSaveSeconds = values[i]; refresh()
++                    }
++                }
++            )
++        }
++
++        rows.section("storage", "Storage and Backup") {
++            listOf(
++                Row.Link("Clear temporary files", "Free space used by share images and other temp files") { clearTempFiles() },
++                Row.Link("Back up all projects", "Save every project as one ZIP file") { backupAll() },
++                Row.Link("Restore from backup", "Restore projects from a backup ZIP") { restoreAll() },
++                Row.Link("Delete all app data", "Erase every project. Cannot be undone") { confirmDeleteAllData() }
++            )
++        }
++
++        rows.section("developer", "Developer") {
++            listOf(
++                Row.Info("Name", LinkOpener.DEVELOPER_NAME),
++                Row.Link("Email", LinkOpener.EMAIL) { LinkOpener.email(this, "HTMLPlayForge", "") },
++                Row.Info("Country", LinkOpener.COUNTRY),
++                Row.Link("Website", "Open the developer website") { LinkOpener.open(this, LinkOpener.WEBSITE) }
++            )
++        }
++
++        rows.section("support", "Support") {
++            listOf(
++                Row.Link("Join Community", "Meet other users") { LinkOpener.open(this, LinkOpener.COMMUNITY) },
++                Row.Link("Download the latest APK", "Get the newest version") { LinkOpener.open(this, LinkOpener.APK_DOWNLOAD) },
++                Row.Link("Visit GitHub releases", "See all versions") { LinkOpener.open(this, LinkOpener.RELEASES) },
++                Row.Link("Leave a review", "Tell others what you think") { LinkOpener.open(this, LinkOpener.REVIEW) },
++                Row.Link("Report a Bug", "Send an email with details") { BugReport.send(this) },
++                Row.Link("Donate", "Support the work") { LinkOpener.open(this, LinkOpener.DONATE) },
++                Row.Link("Replay tutorial", "Show the intro screens again") {
++                    startActivity(android.content.Intent(this, OnboardingActivity::class.java))
++                }
++            )
++        }
++
++        rows.section("legal", "About and Legal") {
++            listOf(
++                Row.Link("Privacy statement", "No data leaves your phone") { showLegal("Privacy statement", LegalText.PRIVACY) },
++                Row.Link("Open-source licenses", "Components this app is built with") { showLegal("Open-source licenses", LegalText.LICENSES) }
++            )
++        }
++
++        rows.add(Row.Header("Version", "version"))
+         rows.add(Row.Info("HTMLPlayForge ${BugReport.appVersion(this)}", "${BugReport.androidVersion()}, WebView ${BugReport.webViewVersion()}"))
+         return rows
+     }
+ 
++    private fun showLegal(title: String, body: String) {
++        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(body).setPositiveButton("Close", null).show()
++    }
++
+     private fun clearPreviewData() {
+         try {
+             android.webkit.WebStorage.getInstance().deleteAllData()
+@@ -144,4 +229,86 @@ class SettingsActivity : AppCompatActivity() {
+             Ui.toast(this, "Could not clear preview data")
+         }
+     }
++
++    // --------------------------------------------------- storage and backup
++    private fun clearTempFiles() {
++        Async.run({ BackupManager.clearTempFiles(cacheDir) }) { r ->
++            r.onSuccess { ok -> Ui.toast(this, if (ok) "Temporary files cleared" else "Cleared what it could") }
++            r.onFailure { Ui.toast(this, "Could not clear temporary files") }
++        }
++    }
++
++    private fun backupAll() {
++        pendingBackup = { uri ->
++            Async.run({
++                contentResolver.openOutputStream(uri, "wt")?.use { out -> BackupManager.backupAll(fm, out) }
++                    ?: throw java.io.IOException("Could not write the file")
++            }) { r ->
++                r.onSuccess { Ui.toast(this, "Backup saved") }
++                r.onFailure { e -> Ui.toast(this, "Could not back up: ${e.message ?: ""}") }
++            }
++        }
++        val name = "HTMLPlayForge-backup-${System.currentTimeMillis()}.zip"
++        createDoc.launch(Pair("application/zip", name))
++    }
++
++    private fun restoreAll() {
++        MaterialAlertDialogBuilder(this)
++            .setTitle("Restore from backup")
++            .setMessage("If a project in the backup has the same name as one you already have, what should happen?")
++            .setPositiveButton("Keep both") { _, _ -> pickRestoreFile(BackupManager.Clash.KEEP_BOTH) }
++            .setNegativeButton("Replace") { _, _ -> pickRestoreFile(BackupManager.Clash.REPLACE) }
++            .setNeutralButton("Cancel", null)
++            .show()
++    }
++
++    private fun pickRestoreFile(clash: BackupManager.Clash) {
++        pendingRestore = { uri ->
++            Async.run({
++                val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException("Could not read the file")
++                val temp = File(cacheDir, "restore_temp")
++                input.use { BackupManager.restoreAll(fm, it, temp, clash) }
++            }) { r ->
++                r.onSuccess { count -> Ui.toast(this, if (count > 0) "Restored $count project(s)" else "Nothing to restore") }
++                r.onFailure { e -> Ui.toast(this, "Could not restore: ${e.message ?: "Bad ZIP"}") }
++            }
++        }
++        openDoc.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
++    }
++
++    // ------------------------------------------------------ delete all data
++    private fun confirmDeleteAllData() {
++        val view = TextView(this)
++        val pad = Ui.dp(this, 20)
++        view.setPadding(pad, pad / 2, pad, 0)
++        view.text = "This will permanently delete every project. Starting in 120 seconds. You can cancel any time before then."
++        val dialog = MaterialAlertDialogBuilder(this)
++            .setTitle("Delete all app data")
++            .setView(view)
++            .setNegativeButton("Cancel", null)
++            .setCancelable(false)
++            .create()
++        deleteCountdown?.cancel()
++        deleteCountdown = object : CountDownTimer(120_000L, 1000L) {
++            override fun onTick(remaining: Long) {
++                view.text = "This will permanently delete every project. Starting in ${remaining / 1000 + 1} seconds. " +
++                    "You can cancel any time before then."
++            }
++            override fun onFinish() {
++                dialog.dismiss()
++                runDeleteAllData()
++            }
++        }
++        dialog.setOnDismissListener { deleteCountdown?.cancel(); deleteCountdown = null; deleteDialog = null }
++        deleteDialog = dialog
++        dialog.show()
++        deleteCountdown?.start()
++    }
++
++    private fun runDeleteAllData() {
++        Async.run({ BackupManager.deleteAllProjects(fm) }) { r ->
++            r.onSuccess { Ui.toast(this, "All projects deleted") }
++            r.onFailure { Ui.toast(this, "Could not delete everything") }
++        }
++    }
+ }
+diff --git a/app/src/main/java/com/htmlplayforge/app/settings/SettingsAdapter.kt b/app/src/main/java/com/htmlplayforge/app/settings/SettingsAdapter.kt
+index 513eabc..ea79a05 100644
+--- a/app/src/main/java/com/htmlplayforge/app/settings/SettingsAdapter.kt
++++ b/app/src/main/java/com/htmlplayforge/app/settings/SettingsAdapter.kt
+@@ -17,7 +17,8 @@ import com.htmlplayforge.app.utils.Ui
+ 
+ /** One line of the settings screen. */
+ sealed class Row {
+-    class Header(val title: String) : Row()
++    /** [key] identifies the section for remembering whether it is collapsed. Tapping toggles it. */
++    class Header(val title: String, val key: String = title, val expanded: Boolean = true, val onToggle: () -> Unit = {}) : Row()
+     class Toggle(val title: String, val subtitle: String, val get: () -> Boolean, val set: (Boolean) -> Unit) : Row()
+     class Segmented(val title: String, val options: List<Pair<String, String>>, val get: () -> String, val set: (String) -> Unit) : Row()
+     class SliderRow(val title: String, val min: Int, val max: Int, val get: () -> Int, val set: (Int) -> Unit) : Row()
+@@ -58,8 +59,17 @@ class SettingsAdapter(private var rows: List<Row>, private var theme: AppTheme)
+             is Row.Header -> {
+                 val t = Ui.label(c, row.title.uppercase(), 12f, theme.accent)
+                 t.typeface = Typeface.DEFAULT_BOLD
+-                t.setPadding(pad, pad * 3 / 2, pad, Ui.dp(c, 4))
+-                holder.box.addView(t)
++                val line = LinearLayout(c)
++                line.orientation = LinearLayout.HORIZONTAL
++                line.gravity = Gravity.CENTER_VERTICAL
++                line.setPadding(pad, pad * 3 / 2, pad, Ui.dp(c, 4))
++                line.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++                val chev = chevron(c)
++                chev.rotation = if (row.expanded) 90f else 0f
++                line.addView(chev)
++                holder.box.addView(line)
++                holder.box.setOnClickListener { row.onToggle() }
++                clickable(holder.box)
+             }
+             is Row.Toggle -> {
+                 val line = textColumn(c, row.title, row.subtitle)
+diff --git a/app/src/main/java/com/htmlplayforge/app/settings/ThemeManager.kt b/app/src/main/java/com/htmlplayforge/app/settings/ThemeManager.kt
+index 901b2bf..f54cf70 100644
+--- a/app/src/main/java/com/htmlplayforge/app/settings/ThemeManager.kt
++++ b/app/src/main/java/com/htmlplayforge/app/settings/ThemeManager.kt
+@@ -38,8 +38,14 @@ object ThemeManager {
+         A or 0x9CFF9C, A or 0xFFBFFF, A or 0x6AA857, A or 0xFFE08A, A or 0x7FE0C0, A or 0xE0A8FF, A or 0x6AA857)
+     val REDDISH = AppTheme("reddish", "Reddish", true, A or 0x1A0A0A, A or 0xFFE6E6, A or 0x221111, A or 0xF44336,
+         A or 0xFF9C9C, A or 0xFFFF98, A or 0x8A5757, A or 0xA8E6A1, A or 0xFFB38A, A or 0xFFA8D8, A or 0x8A5757)
++    /** A fixed classic terminal look (green on black). Picking it also fixes the font, like CCompiler Pro's Monokai. */
++    val CLASSIC = AppTheme("classic", "Classic", true, A or 0x000000, A or 0x33FF33, A or 0x0A0A0A, A or 0x33FF33,
++        A or 0x33FF33, A or 0x00CC88, A or 0x5F8A5F, A or 0x33FF99, A or 0x33CCFF, A or 0x33FF33, A or 0x2E7D32)
+ 
+-    val all = listOf(DAY, NIGHT, BLUISH, GREENISH, REDDISH)
++    val all = listOf(DAY, NIGHT, BLUISH, GREENISH, REDDISH, CLASSIC)
++
++    /** Classic locks the font: Settings hides the font pickers while it is active. */
++    fun locksFont(t: AppTheme): Boolean = t.id == CLASSIC.id
+ 
+     fun current(): AppTheme = all.firstOrNull { it.id == Prefs.theme } ?: NIGHT
+ 
+diff --git a/app/src/main/java/com/htmlplayforge/app/ui/EditorView.kt b/app/src/main/java/com/htmlplayforge/app/ui/EditorView.kt
+index 8ab6f69..ed9bc37 100644
+--- a/app/src/main/java/com/htmlplayforge/app/ui/EditorView.kt
++++ b/app/src/main/java/com/htmlplayforge/app/ui/EditorView.kt
+@@ -40,7 +40,7 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
+     private val statusBar = LinearLayout(activity)
+     private val statusPos = TextView(activity)
+     private val statusSave = TextView(activity)
+-    private val undoManager = UndoRedoManager()
++    private var undoManager = UndoRedoManager()
+     private var theme: AppTheme = ThemeManager.current()
+     private var undoBtn: ImageButton? = null
+     private var redoBtn: ImageButton? = null
+@@ -269,6 +269,21 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
+         refreshHints()
+     }
+ 
++    /**
++     * Switches to a different open tab: shows [content] and plugs in [history], the tab's own
++     * undo/redo list, instead of resetting undo. Used only for tabs that already exist.
++     */
++    fun loadTab(content: String, fileName: String?, cursor: Int, history: UndoRedoManager) {
++        editor.lang = Lang.fromFileName(fileName)
++        editor.loadText(content, cursor)
++        undoManager = history
++        updateUndoButtons()
++        refreshHints()
++    }
++
++    /** The cursor position, for saving it into a tab before switching away. */
++    fun currentCursor(): Int = editor.selectionStart.coerceAtLeast(0)
++
+     fun undo() {
+         val s = undoManager.undo() ?: return
+         editor.restoreState(s.text, s.cursor)
+diff --git a/app/src/main/java/com/htmlplayforge/app/ui/TabBarView.kt b/app/src/main/java/com/htmlplayforge/app/ui/TabBarView.kt
+new file mode 100644
+index 0000000..1c98d44
+--- /dev/null
++++ b/app/src/main/java/com/htmlplayforge/app/ui/TabBarView.kt
+@@ -0,0 +1,68 @@
++package com.htmlplayforge.app.ui
++
++import android.content.Context
++import android.util.TypedValue
++import android.view.Gravity
++import android.widget.HorizontalScrollView
++import android.widget.LinearLayout
++import android.widget.TextView
++import com.htmlplayforge.app.R
++import com.htmlplayforge.app.EditorTab
++import com.htmlplayforge.app.settings.AppTheme
++import com.htmlplayforge.app.utils.Ui
++
++/**
++ * Shows every open file as a small tab. Tap to switch, tap the x to close.
++ * Hidden by itself (height 0) when only one tab is open, so a single-file session
++ * looks exactly like before.
++ */
++class TabBarView(context: Context) : HorizontalScrollView(context) {
++    private val row = LinearLayout(context)
++    private var theme: AppTheme? = null
++
++    init {
++        isHorizontalScrollBarEnabled = false
++        row.orientation = LinearLayout.HORIZONTAL
++        row.gravity = Gravity.CENTER_VERTICAL
++        addView(row)
++    }
++
++    fun render(tabs: List<EditorTab>, activeIndex: Int, onTap: (Int) -> Unit, onClose: (Int) -> Unit) {
++        row.removeAllViews()
++        visibility = if (tabs.size <= 1) GONE else VISIBLE
++        if (tabs.size <= 1) return
++        val t = theme ?: return
++        for ((i, tab) in tabs.withIndex()) {
++            val chip = LinearLayout(context)
++            chip.orientation = LinearLayout.HORIZONTAL
++            chip.gravity = Gravity.CENTER_VERTICAL
++            val selected = i == activeIndex
++            val ph = Ui.dp(context, 12)
++            chip.setPadding(ph, Ui.dp(context, 8), Ui.dp(context, 6), Ui.dp(context, 8))
++            chip.background = Ui.roundBackground(if (selected) Ui.withAlpha(t.accent, 0x33) else Ui.withAlpha(t.text, 0x11), 10, context)
++            if (tab.dirty) chip.addView(Ui.dot(context, t.accent))
++            val label = TextView(context)
++            label.text = tab.displayName
++            label.maxLines = 1
++            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++            label.setTextColor(if (selected) t.text else Ui.withAlpha(t.text, 0xAA))
++            chip.addView(label)
++            val close = Ui.iconButton(context, R.drawable.ic_close, Ui.withAlpha(t.text, 0xAA), "Close ${tab.displayName}") { onClose(i) }
++            close.layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 28), Ui.dp(context, 28))
++            close.setPadding(Ui.dp(context, 4), Ui.dp(context, 4), Ui.dp(context, 4), Ui.dp(context, 4))
++            chip.addView(close)
++            chip.setOnClickListener { onTap(i) }
++            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
++            lp.marginStart = Ui.dp(context, 4)
++            lp.marginEnd = Ui.dp(context, 2)
++            lp.topMargin = Ui.dp(context, 4)
++            lp.bottomMargin = Ui.dp(context, 4)
++            row.addView(chip, lp)
++        }
++    }
++
++    fun applyTheme(t: AppTheme) {
++        theme = t
++        setBackgroundColor(t.bg)
++    }
++}
+diff --git a/app/src/main/java/com/htmlplayforge/app/utils/Prefs.kt b/app/src/main/java/com/htmlplayforge/app/utils/Prefs.kt
+index 57762fd..73e1904 100644
+--- a/app/src/main/java/com/htmlplayforge/app/utils/Prefs.kt
++++ b/app/src/main/java/com/htmlplayforge/app/utils/Prefs.kt
+@@ -102,4 +102,17 @@ object Prefs {
+     var lastFile: String
+         get() = string("last_file", "")
+         set(v) = setString("last_file", v)
++
++    // Settings screen: which section headers are collapsed (remembered between visits)
++    private var collapsedSectionsRaw: String
++        get() = string("collapsed_sections", "")
++        set(v) = setString("collapsed_sections", v)
++
++    fun isSectionCollapsed(key: String): Boolean = collapsedSectionsRaw.split(',').contains(key)
++
++    fun setSectionCollapsed(key: String, collapsed: Boolean) {
++        val set = collapsedSectionsRaw.split(',').filter { it.isNotEmpty() }.toMutableSet()
++        if (collapsed) set.add(key) else set.remove(key)
++        collapsedSectionsRaw = set.joinToString(",")
++    }
+ }
+diff --git a/app/src/test/java/com/htmlplayforge/app/files/FilesLogicTest.kt b/app/src/test/java/com/htmlplayforge/app/files/FilesLogicTest.kt
+index 7ceb5d2..96564e6 100644
+--- a/app/src/test/java/com/htmlplayforge/app/files/FilesLogicTest.kt
++++ b/app/src/test/java/com/htmlplayforge/app/files/FilesLogicTest.kt
+@@ -104,4 +104,25 @@ class FilesLogicTest {
+         try { fm.createProject("My site"); fail("exists") } catch (e: java.io.IOException) { }
+         assertEquals("<!DOCTYPE html>\n", FileManager.starterText("a.html"))
+     }
++
++    @Test fun backupAndRestoreRoundTrip() {
++        val fm = FileManager(tmp())
++        val p = fm.createProject("Site A")
++        fm.writeText(File(p, "index.html"), "<h1>A</h1>")
++        val bos = ByteArrayOutputStream()
++        BackupManager.backupAll(fm, bos)
++
++        // Restoring into the same folder with REPLACE should leave the one project exactly as it was.
++        val temp1 = tmp()
++        val restored1 = BackupManager.restoreAll(fm, ByteArrayInputStream(bos.toByteArray()), temp1, BackupManager.Clash.REPLACE)
++        assertEquals(1, restored1)
++        assertEquals(1, fm.listProjects().size)
++        assertEquals("<h1>A</h1>", fm.readText(File(p, "index.html")))
++
++        // Restoring again with KEEP_BOTH should add a second, differently-named copy.
++        val temp2 = tmp()
++        val restored2 = BackupManager.restoreAll(fm, ByteArrayInputStream(bos.toByteArray()), temp2, BackupManager.Clash.KEEP_BOTH)
++        assertEquals(1, restored2)
++        assertEquals(2, fm.listProjects().size)
++    }
+ }
+diff --git a/app/src/test/java/com/htmlplayforge/app/settings/ThemeColorsTest.kt b/app/src/test/java/com/htmlplayforge/app/settings/ThemeColorsTest.kt
+index 5073093..075314f 100644
+--- a/app/src/test/java/com/htmlplayforge/app/settings/ThemeColorsTest.kt
++++ b/app/src/test/java/com/htmlplayforge/app/settings/ThemeColorsTest.kt
+@@ -33,6 +33,11 @@ class ThemeColorsTest {
+         assertEquals(0xFFFFE08A.toInt(), ThemeManager.GREENISH.number)
+         assertEquals(0xFF1A0A0A.toInt(), ThemeManager.REDDISH.bg)
+         assertEquals(0xFFF44336.toInt(), ThemeManager.REDDISH.accent)
+-        assertEquals(5, ThemeManager.all.size)
++        assertEquals(6, ThemeManager.all.size)
++    }
++
++    @Test fun classicThemeLocksTheFont() {
++        assertTrue(ThemeManager.locksFont(ThemeManager.CLASSIC))
++        assertFalse(ThemeManager.locksFont(ThemeManager.NIGHT))
+     }
+ }

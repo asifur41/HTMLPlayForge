@@ -102,4 +102,17 @@ object Prefs {
     var lastFile: String
         get() = string("last_file", "")
         set(v) = setString("last_file", v)
+
+    // Settings screen: which section headers are collapsed (remembered between visits)
+    private var collapsedSectionsRaw: String
+        get() = string("collapsed_sections", "")
+        set(v) = setString("collapsed_sections", v)
+
+    fun isSectionCollapsed(key: String): Boolean = collapsedSectionsRaw.split(',').contains(key)
+
+    fun setSectionCollapsed(key: String, collapsed: Boolean) {
+        val set = collapsedSectionsRaw.split(',').filter { it.isNotEmpty() }.toMutableSet()
+        if (collapsed) set.add(key) else set.remove(key)
+        collapsedSectionsRaw = set.joinToString(",")
+    }
 }

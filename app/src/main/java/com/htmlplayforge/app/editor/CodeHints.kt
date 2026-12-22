@@ -52,6 +52,31 @@ object CodeHints {
         "textContent" to 0
     )
 
+    private val JS_DECL = Regex("\\b(?:function|class)\\s+([A-Za-z_$][A-Za-z0-9_$]*)|\\b(?:const|let|var)\\s+([A-Za-z_$][A-Za-z0-9_$]*)")
+    private val CLASS_ATTR = Regex("class\\s*=\\s*\"([^\"]*)\"")
+    private val ID_ATTR = Regex("\\bid\\s*=\\s*\"([^\"]*)\"")
+
+    /** Names already used in this file (JS: declared function/variable/class names). */
+    private fun jsLocalNames(text: String): List<String> {
+        val out = LinkedHashSet<String>()
+        for (m in JS_DECL.findAll(text)) (m.groupValues[1].ifEmpty { m.groupValues[2] }).let { if (it.isNotEmpty()) out.add(it) }
+        return out.toList()
+    }
+
+    /** class="..." values already used anywhere in this HTML file, each as one token. */
+    private fun htmlClassNames(text: String): List<String> {
+        val out = LinkedHashSet<String>()
+        for (m in CLASS_ATTR.findAll(text)) for (c in m.groupValues[1].split(' ')) if (c.isNotBlank()) out.add(c)
+        return out.toList()
+    }
+
+    /** id="..." values already used anywhere in this HTML file. */
+    private fun htmlIdNames(text: String): List<String> {
+        val out = LinkedHashSet<String>()
+        for (m in ID_ATTR.findAll(text)) m.groupValues[1].takeIf { it.isNotBlank() }?.let { out.add(it) }
+        return out.toList()
+    }
+
     fun isWordChar(c: Char) = c.isLetterOrDigit() || c == '-' || c == '_' || c == '.'
 
     fun suggest(text: String, cursor: Int, lang: Lang): List<Hint> {
@@ -61,7 +86,7 @@ object CodeHints {
             when (lang) {
                 Lang.HTML -> htmlHints(text, cursor, word)
                 Lang.CSS -> cssHints(text, cursor, word)
-                Lang.JS -> jsHints(word)
+                Lang.JS -> jsHints(word, text)
                 else -> emptyList()
             }.take(14)
         } catch (t: Throwable) {
@@ -88,6 +113,11 @@ object CodeHints {
                     else Hint(it, "$it></$it>", it.length + 3, w.length)
                 }
             }
+            // Inside class="..." or id="..." (already past the opening quote)? Suggest names already used.
+            val inClass = Regex("class\\s*=\\s*\"[^\"]*$").containsMatchIn(inside)
+            val inId = Regex("\\bid\\s*=\\s*\"[^\"]*$").containsMatchIn(inside)
+            if (inClass) return htmlClassNames(text).filter { it.startsWith(word, true) && it != word }.map { Hint(it, it, 0, word.length) }
+            if (inId) return htmlIdNames(text).filter { it.startsWith(word, true) && it != word }.map { Hint(it, it, 0, word.length) }
             return ATTRS.filter { it.startsWith(word, true) && it != word }.map {
                 if (it.endsWith("-")) Hint(it, it, 0, word.length) else Hint(it, "$it=\"\"", 1, word.length)
             }
@@ -99,7 +129,7 @@ object CodeHints {
         if (ls >= 0 && ls > le && before.indexOf('>', ls) >= 0) return cssHints(text, cursor, word)
         val js = before.lastIndexOf("<script", ignoreCase = true)
         val je = before.lastIndexOf("</script", ignoreCase = true)
-        if (js >= 0 && js > je && before.indexOf('>', js) >= 0) return jsHints(word)
+        if (js >= 0 && js > je && before.indexOf('>', js) >= 0) return jsHints(word, text)
         return emptyList()
     }
 
@@ -116,11 +146,13 @@ object CodeHints {
         else CSS_PROPS.filter { it.startsWith(word, true) && it != word }.map { Hint(it, "$it: ;", 1, word.length) }
     }
 
-    private fun jsHints(word: String): List<Hint> {
+    private fun jsHints(word: String, text: String): List<Hint> {
         if (word.isEmpty()) return emptyList()
         val out = ArrayList<Hint>()
         for (k in JS_WORDS) if (k.startsWith(word, true) && k != word) out.add(Hint(k, "$k ", 0, word.length))
         for ((c, back) in JS_CALLS) if (c.startsWith(word, true) && c != word) out.add(Hint(c.substringBefore('('), c, back, word.length))
+        // Names already declared in this file (function/class/const/let/var), so far-away code reuses them easily.
+        for (n in jsLocalNames(text)) if (n.startsWith(word, true) && n != word && out.none { it.label == n }) out.add(Hint(n, n, 0, word.length))
         return out
     }
 }

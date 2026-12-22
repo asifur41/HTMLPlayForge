@@ -34,6 +34,7 @@ import com.htmlplayforge.app.ui.FlipLayoutView
 import com.htmlplayforge.app.ui.OnboardingActivity
 import com.htmlplayforge.app.ui.PaneLayout
 import com.htmlplayforge.app.ui.PreviewView
+import com.htmlplayforge.app.ui.TabBarView
 import com.htmlplayforge.app.utils.Async
 import com.htmlplayforge.app.utils.Prefs
 import com.htmlplayforge.app.utils.Ui
@@ -50,11 +51,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private lateinit var content: FrameLayout
     private lateinit var topBar: LinearLayout
+    private lateinit var tabBar: TabBarView
     private lateinit var fileNameView: TextView
     private lateinit var dirtyDot: View
     private lateinit var runBtn: TextView
     private lateinit var actions: ProjectActions
     private var shownMode = ""
+    private val tabManager = TabManager()
 
     var projectDir: File? = null
     var currentFile: File? = null
@@ -78,8 +81,24 @@ class MainActivity : AppCompatActivity() {
     private val liveRunnable = Runnable { runPreview(fromRun = false) }
     private val autosaveRunnable = object : Runnable {
         override fun run() {
-            if (dirty && Prefs.autoSave) saveNow(silent = true)
+            if (Prefs.autoSave) autosaveAllTabs()
             Ui.post(Prefs.autoSaveSeconds * 1000L, this)
+        }
+    }
+
+    /** Silently writes every dirty, saved-before tab to disk (not just the one you are looking at). */
+    private fun autosaveAllTabs() {
+        syncActiveTabToModel()
+        for (t in tabManager.tabs) {
+            val f = t.file ?: continue
+            if (!t.dirty) continue
+            val snapshot = t.text
+            Async.run({ fm.writeText(f, snapshot) }) { r ->
+                r.onSuccess {
+                    if (t.text == snapshot) t.dirty = false
+                    if (t === tabManager.active) { dirty = false; refreshTitle() } else rebuildTabBar()
+                }
+            }
         }
     }
 
@@ -148,6 +167,10 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(runBtn, lp)
         root.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52)))
 
+        tabBar = TabBarView(this)
+        tabBar.applyTheme(appTheme)
+        root.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 40)))
+
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -185,6 +208,8 @@ class MainActivity : AppCompatActivity() {
         appTheme = ThemeManager.current()
         ThemeManager.styleWindow(this)
         applyThemeColors()
+        tabBar.applyTheme(appTheme)
+        rebuildTabBar()
         editorView.applyTheme(appTheme)
         editorView.applyPrefs()
         preview.applyTheme(appTheme)
@@ -192,17 +217,87 @@ class MainActivity : AppCompatActivity() {
         if (shownMode != Prefs.layoutMode) attachLayout() else pane.applyTheme(appTheme)
     }
 
+    // -------------------------------------------------------------- tabs
+    private fun rebuildTabBar() {
+        tabBar.render(tabManager.tabs, tabManager.activeIndex, onTap = { i -> switchTab(i) }, onClose = { i -> closeTab(i) })
+    }
+
+    /** Copies the live editor state back into the tab that is currently showing. */
+    private fun syncActiveTabToModel() {
+        val t = tabManager.active ?: return
+        t.text = editorView.text
+        t.cursor = editorView.currentCursor()
+        t.dirty = dirty
+    }
+
+    /** Shows whichever tab is now active (after open/switch/close) in the editor and top bar. */
+    private fun loadActiveTabIntoUi() {
+        val t = tabManager.active ?: return
+        currentFile = t.file
+        projectDir = t.file?.let { projectOf(it) }
+        preview.setProjectRoot(projectDir)
+        preview.clearOverrides()
+        editorView.loadTab(t.text, t.file?.name, t.cursor, t.undo)
+        dirty = t.dirty
+        val f = t.file
+        val proj = projectDir
+        if (f != null && proj != null) { Prefs.lastProject = proj.name; Prefs.lastFile = fm.relativePath(proj, f) }
+        lintLines = emptySet(); runtimeLines.clear(); editorView.setErrorLines(emptySet())
+        refreshTitle()
+    }
+
+    private fun switchTab(index: Int) {
+        if (index == tabManager.activeIndex) return
+        syncActiveTabToModel()
+        tabManager.switchTo(index)
+        loadActiveTabIntoUi()
+    }
+
+    private fun closeTab(index: Int) {
+        if (index == tabManager.activeIndex) syncActiveTabToModel()
+        val tab = tabManager.tabs.getOrNull(index) ?: return
+        val proceed = {
+            tabManager.close(index)
+            if (tabManager.active == null) setUntitled(HELLO) else loadActiveTabIntoUi()
+        }
+        if (tab.dirty) WarningDialog.confirm(this, WarningDialog.DISCARD, "Close") { proceed() } else proceed()
+    }
+
+    /** Used after a rename so the open tab (if any) keeps pointing at the renamed file. */
+    fun renameOpenFile(old: File, updated: File) {
+        tabManager.renameFile(old, updated)
+        if (currentFile?.canonicalPath == old.canonicalPath) currentFile = updated
+        refreshTitle()
+    }
+
+    /** Used after a Save As / rename of an untitled tab, to attach it to a real file on disk. */
+    fun bindActiveTabToFile(target: File) {
+        tabManager.active?.file = target
+        currentFile = target
+        projectDir = projectOf(target)
+        Prefs.lastProject = projectDir?.name ?: ""
+        Prefs.lastFile = projectDir?.let { fm.relativePath(it, target) } ?: ""
+        refreshTitle()
+    }
+
+    /** Closes every open tab under [f] (the file itself, or a project folder that was deleted). */
+    fun closeFilesUnder(f: File) {
+        val wasActivePath = currentFile?.canonicalPath
+        tabManager.closeUnder(f)
+        if (tabManager.active == null) { setUntitled(HELLO); return }
+        val activeStillSame = tabManager.active?.file?.canonicalPath == wasActivePath
+        if (!activeStillSame) loadActiveTabIntoUi() else rebuildTabBar()
+    }
+
     // ------------------------------------------------------- loading
     private fun loadInitial(saved: Bundle?) {
         val savedText = saved?.getString("text")
         val savedFile = saved?.getString("file")
         if (saved != null && savedText != null) {
-            val f = if (savedFile != null) File(savedFile) else null
-            projectDir = f?.let { projectOf(it) }
-            currentFile = f?.takeIf { it.isFile }
-            editorView.setContent(savedText, currentFile?.name)
-            dirty = saved.getBoolean("dirty", false)
-            refreshTitle()
+            val f = (if (savedFile != null) File(savedFile) else null)?.takeIf { it.isFile }
+            if (f != null) tabManager.open(f, savedText) else tabManager.openUntitled(savedText)
+            tabManager.active?.let { it.text = savedText; it.dirty = saved.getBoolean("dirty", false) }
+            loadActiveTabIntoUi()
             return
         }
         val last = Prefs.lastFile
@@ -210,7 +305,7 @@ class MainActivity : AppCompatActivity() {
         if (last.isNotEmpty() && lastProject.isNotEmpty()) {
             val proj = File(fm.root, lastProject)
             val f = fm.resolve(proj, last)
-            if (f != null && f.isFile) { openFile(f, 0, force = true); return }
+            if (f != null && f.isFile) { openFile(f, 0); return }
         }
         val draft = StorageHelper.draftFile(this)
         if (draft.isFile) {
@@ -223,13 +318,11 @@ class MainActivity : AppCompatActivity() {
         Prefs.firstLaunchDone = true
     }
 
+    /** Opens a fresh, file-less tab (used at first launch and when the last tab is closed). */
     fun setUntitled(text: String) {
-        currentFile = null
-        projectDir = null
-        preview.setProjectRoot(null)
-        editorView.setContent(text, null, if (text == "<!DOCTYPE html>\n") text.length else 0)
-        dirty = false
-        refreshTitle()
+        val tab = tabManager.openUntitled(text)
+        tab.cursor = if (text == "<!DOCTYPE html>\n") text.length else 0
+        loadActiveTabIntoUi()
     }
 
     fun projectOf(f: File): File? {
@@ -239,29 +332,31 @@ class MainActivity : AppCompatActivity() {
         return if (p != null && p.parentFile != null) p else null
     }
 
-    /** Opens a file in the editor. [line] > 0 jumps to that line. */
+    /**
+     * Opens a file as a tab. [line] > 0 jumps to that line. If the file is already open,
+     * switches to that tab instead of reading it again (your unsaved edits stay as they are).
+     */
     fun openFile(file: File, line: Int = 0, force: Boolean = false) {
-        val doOpen = {
-            Async.run({ fm.readText(file) }) { r ->
-                r.onSuccess { text ->
-                    currentFile = file
-                    projectDir = projectOf(file)
-                    Prefs.lastProject = projectDir?.name ?: ""
-                    Prefs.lastFile = projectDir?.let { fm.relativePath(it, file) } ?: ""
-                    preview.setProjectRoot(projectDir)
-                    preview.clearOverrides()
-                    editorView.setContent(text, file.name, if (text == "<!DOCTYPE html>\n") text.length else 0)
-                    dirty = false
-                    lintLines = emptySet(); runtimeLines.clear(); editorView.setErrorLines(emptySet())
-                    refreshTitle()
-                    if (line > 0) editorView.jumpToLine(line)
-                    pane.showEditor()
-                    if (pane !is FlipLayoutView && Prefs.livePreview && !hasRun) runPreview(fromRun = false)
-                }
-                r.onFailure { e -> Ui.toast(this, e.message ?: "Could not open the file") }
-            }
+        val already = tabManager.indexOfFile(file)
+        if (already >= 0) {
+            syncActiveTabToModel()
+            tabManager.switchTo(already)
+            loadActiveTabIntoUi()
+            if (line > 0) editorView.jumpToLine(line)
+            pane.showEditor()
+            return
         }
-        if (force) doOpen() else guardUnsaved { doOpen() }
+        Async.run({ fm.readText(file) }) { r ->
+            r.onSuccess { text ->
+                syncActiveTabToModel()
+                tabManager.open(file, text)
+                loadActiveTabIntoUi()
+                if (line > 0) editorView.jumpToLine(line)
+                pane.showEditor()
+                if (pane !is FlipLayoutView && Prefs.livePreview && !hasRun) runPreview(fromRun = false)
+            }
+            r.onFailure { e -> Ui.toast(this, e.message ?: "Could not open the file") }
+        }
     }
 
     fun ensureProject(): File {
@@ -278,6 +373,8 @@ class MainActivity : AppCompatActivity() {
         fileNameView.text = if (f != null && p != null) fm.relativePath(p, f) else "Untitled"
         dirtyDot.visibility = if (dirty) View.VISIBLE else View.GONE
         editorView.setSaveStatus(if (dirty) "Unsaved" else "Saved")
+        tabManager.active?.dirty = dirty
+        if (::tabBar.isInitialized) rebuildTabBar()
     }
 
     // --------------------------------------------------------- saving
@@ -314,12 +411,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Best-effort synchronous save of every open tab, used while the app is pausing. */
     private fun saveSync() {
+        syncActiveTabToModel()
         try {
-            val f = currentFile
-            if (f != null) { if (dirty && Prefs.autoSave) { fm.writeText(f, editorView.text); dirty = false } }
-            else writeDraft()
+            if (Prefs.autoSave) {
+                for (t in tabManager.tabs) {
+                    val f = t.file
+                    if (f != null && t.dirty) { fm.writeText(f, t.text); t.dirty = false }
+                }
+            }
+            if (tabManager.active?.file == null) writeDraft()
         } catch (t: Throwable) { /* best effort while pausing */ }
+        dirty = tabManager.active?.dirty ?: dirty
     }
 
     private fun writeDraft() {
@@ -376,6 +480,12 @@ class MainActivity : AppCompatActivity() {
             preview.clearOverrides()
             val rel = fm.relativePath(proj, file)
             preview.setOverride(rel, text)
+            // Other open tabs of the same project: show their unsaved text too, not just what's on disk.
+            for (t in tabManager.tabs) {
+                val tf = t.file ?: continue
+                if (t === tabManager.active || projectOf(tf)?.canonicalPath != proj.canonicalPath) continue
+                preview.setOverride(fm.relativePath(proj, tf), t.text)
+            }
             label = rel
             entry = if (lang == Lang.HTML) rel
             else if (File(proj, "index.html").isFile) "index.html"
@@ -436,7 +546,8 @@ class MainActivity : AppCompatActivity() {
     private fun handleBack() {
         val p = pane
         if (p is FlipLayoutView && p.isPreviewShown) { p.showEditor(); return }
-        val needsWarning = dirty && (currentFile == null || !Prefs.autoSave)
+        syncActiveTabToModel()
+        val needsWarning = tabManager.tabs.any { it.dirty && (it.file == null || !Prefs.autoSave) }
         if (needsWarning) {
             WarningDialog.confirm(this, WarningDialog.EXIT, "Exit") { writeDraft(); finish() }
         } else { saveSync(); finish() }

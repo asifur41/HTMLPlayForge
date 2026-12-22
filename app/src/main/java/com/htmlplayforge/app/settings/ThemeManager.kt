@@ -38,8 +38,14 @@ object ThemeManager {
         A or 0x9CFF9C, A or 0xFFBFFF, A or 0x6AA857, A or 0xFFE08A, A or 0x7FE0C0, A or 0xE0A8FF, A or 0x6AA857)
     val REDDISH = AppTheme("reddish", "Reddish", true, A or 0x1A0A0A, A or 0xFFE6E6, A or 0x221111, A or 0xF44336,
         A or 0xFF9C9C, A or 0xFFFF98, A or 0x8A5757, A or 0xA8E6A1, A or 0xFFB38A, A or 0xFFA8D8, A or 0x8A5757)
+    /** A fixed classic terminal look (green on black). Picking it also fixes the font, like CCompiler Pro's Monokai. */
+    val CLASSIC = AppTheme("classic", "Classic", true, A or 0x000000, A or 0x33FF33, A or 0x0A0A0A, A or 0x33FF33,
+        A or 0x33FF33, A or 0x00CC88, A or 0x5F8A5F, A or 0x33FF99, A or 0x33CCFF, A or 0x33FF33, A or 0x2E7D32)
 
-    val all = listOf(DAY, NIGHT, BLUISH, GREENISH, REDDISH)
+    val all = listOf(DAY, NIGHT, BLUISH, GREENISH, REDDISH, CLASSIC)
+
+    /** Classic locks the font: Settings hides the font pickers while it is active. */
+    fun locksFont(t: AppTheme): Boolean = t.id == CLASSIC.id
 
     fun current(): AppTheme = all.firstOrNull { it.id == Prefs.theme } ?: NIGHT
 

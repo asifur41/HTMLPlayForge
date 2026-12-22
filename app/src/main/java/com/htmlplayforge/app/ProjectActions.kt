@@ -28,47 +28,43 @@ class ProjectActions(private val a: MainActivity) {
 
     // ------------------------------------------------------------ new
     fun newFile() {
-        a.guardUnsaved {
-            Ui.inputDialog(a, "Input file name", "index.html", "", "Create",
-                { v ->
-                    val n = FileNames.forNewFile(v)
-                    if (n == null) "Use letters, numbers, . _ - and space"
-                    else if (File(a.projectDir ?: fm.root, n).exists() && a.projectDir != null) "'$n' exists"
-                    else null
-                },
-                { v ->
-                    val name = FileNames.forNewFile(v) ?: return@inputDialog
-                    val dir = a.ensureProject()
-                    val f = File(dir, name)
-                    Async.run({ fm.writeText(f, FileManager.starterText(name)) }) { r ->
-                        r.onSuccess { a.openFile(f, 0, force = true) }
-                        r.onFailure { e -> fail(e) }
-                    }
-                })
-        }
+        Ui.inputDialog(a, "Input file name", "index.html", "", "Create",
+            { v ->
+                val n = FileNames.forNewFile(v)
+                if (n == null) "Use letters, numbers, . _ - and space"
+                else if (File(a.projectDir ?: fm.root, n).exists() && a.projectDir != null) "'$n' exists"
+                else null
+            },
+            { v ->
+                val name = FileNames.forNewFile(v) ?: return@inputDialog
+                val dir = a.ensureProject()
+                val f = File(dir, name)
+                Async.run({ fm.writeText(f, FileManager.starterText(name)) }) { r ->
+                    r.onSuccess { a.openFile(f, 0, force = true) }
+                    r.onFailure { e -> fail(e) }
+                }
+            })
     }
 
     fun newProject() {
-        a.guardUnsaved {
-            Ui.inputDialog(a, "New project", "Project name", "", "Create",
-                { v ->
-                    val n = FileNames.forProject(v)
-                    if (n == null) "Use letters, numbers, . _ - and space"
-                    else if (File(fm.root, n).exists()) "'$n' exists"
-                    else null
-                },
-                { v ->
-                    Async.run({
-                        val dir = fm.createProject(v)
-                        val index = File(dir, "index.html")
-                        fm.writeText(index, MainActivity.HELLO)
-                        index
-                    }) { r ->
-                        r.onSuccess { a.openFile(it, 0, force = true) }
-                        r.onFailure { e -> fail(e) }
-                    }
-                })
-        }
+        Ui.inputDialog(a, "New project", "Project name", "", "Create",
+            { v ->
+                val n = FileNames.forProject(v)
+                if (n == null) "Use letters, numbers, . _ - and space"
+                else if (File(fm.root, n).exists()) "'$n' exists"
+                else null
+            },
+            { v ->
+                Async.run({
+                    val dir = fm.createProject(v)
+                    val index = File(dir, "index.html")
+                    fm.writeText(index, MainActivity.HELLO)
+                    index
+                }) { r ->
+                    r.onSuccess { a.openFile(it, 0, force = true) }
+                    r.onFailure { e -> fail(e) }
+                }
+            })
     }
 
     // ----------------------------------------------------------- open
@@ -76,13 +72,8 @@ class ProjectActions(private val a: MainActivity) {
         FileBrowser(
             a, fm, ThemeManager.current(), a.projectDir,
             onOpenFile = { f -> a.openFile(f) },
-            onRenamed = { old, new ->
-                if (a.currentFile?.canonicalPath == old.canonicalPath) { a.currentFile = new; a.refreshTitle() }
-            },
-            onDeleted = { f ->
-                val cur = a.currentFile
-                if (cur != null && cur.canonicalPath.startsWith(f.canonicalPath)) { a.currentFile = null; a.refreshTitle() }
-            },
+            onRenamed = { old, new -> a.renameOpenFile(old, new) },
+            onDeleted = { f -> a.closeFilesUnder(f) },
             onImportFile = { importFile(arrayOf("text/*", "application/json", "image/svg+xml", "application/octet-stream"), false) },
             onImportZip = { importZip() },
             onAddAsset = { importFile(arrayOf("image/*"), true) }
@@ -106,8 +97,8 @@ class ProjectActions(private val a: MainActivity) {
             dest
         }) { r ->
             r.onSuccess { f ->
-                if (a.projectDir == null) a.guardUnsaved { a.openFile(f, 0, force = true) }
-                else if (!asset && FileNames.isTextFile(f.name)) a.guardUnsaved { a.openFile(f, 0, force = true) }
+                if (a.projectDir == null) a.openFile(f, 0, force = true)
+                else if (!asset && FileNames.isTextFile(f.name)) a.openFile(f, 0, force = true)
                 else Ui.toast(a, "Added ${f.name}")
             }
             r.onFailure { e -> fail(e) }
@@ -123,7 +114,7 @@ class ProjectActions(private val a: MainActivity) {
                 fm.firstHtml(dir) ?: dir.listFiles()?.firstOrNull { it.isFile }
             }) { r ->
                 r.onSuccess { f ->
-                    if (f != null) a.guardUnsaved { a.openFile(f, 0, force = true) } else Ui.toast(a, "ZIP imported")
+                    if (f != null) a.openFile(f, 0, force = true) else Ui.toast(a, "ZIP imported")
                 }
                 r.onFailure { e ->
                     MaterialAlertDialogBuilder(a).setTitle("Could not import").setMessage(e.message ?: "Bad ZIP").setPositiveButton("OK", null).show()
@@ -142,10 +133,8 @@ class ProjectActions(private val a: MainActivity) {
             .setItems(list.map { it.title }.toTypedArray()) { _, i ->
                 val s = list[i]
                 val dest = File(fm.root, s.folder)
-                a.guardUnsaved {
-                    if (dest.exists()) WarningDialog.confirm(a, WarningDialog.overwrite(s.folder), "Overwrite") { installSample(s) }
-                    else installSample(s)
-                }
+                if (dest.exists()) WarningDialog.confirm(a, WarningDialog.overwrite(s.folder), "Overwrite") { installSample(s) }
+                else installSample(s)
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -179,9 +168,8 @@ class ProjectActions(private val a: MainActivity) {
                 WarningDialog.confirm(a, WarningDialog.rename(cur.name), "Rename") {
                     Async.run({ fm.rename(cur, v) }) { r ->
                         r.onSuccess { n ->
-                            a.currentFile = n
+                            a.renameOpenFile(cur, n)
                             a.editorView.editor.lang = Lang.fromFileName(n.name)
-                            a.refreshTitle()
                         }
                         r.onFailure { e -> fail(e) }
                     }
@@ -200,7 +188,7 @@ class ProjectActions(private val a: MainActivity) {
                     val text = a.editorView.text
                     Async.run({ fm.writeText(target, text) }) { r ->
                         r.onSuccess {
-                            a.currentFile = target
+                            a.bindActiveTabToFile(target)
                             a.editorView.editor.lang = Lang.fromFileName(name)
                             a.markClean()
                             Ui.toast(a, "Saved $name")

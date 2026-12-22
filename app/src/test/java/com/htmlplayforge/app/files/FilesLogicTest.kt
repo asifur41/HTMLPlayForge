@@ -104,4 +104,25 @@ class FilesLogicTest {
         try { fm.createProject("My site"); fail("exists") } catch (e: java.io.IOException) { }
         assertEquals("<!DOCTYPE html>\n", FileManager.starterText("a.html"))
     }
+
+    @Test fun backupAndRestoreRoundTrip() {
+        val fm = FileManager(tmp())
+        val p = fm.createProject("Site A")
+        fm.writeText(File(p, "index.html"), "<h1>A</h1>")
+        val bos = ByteArrayOutputStream()
+        BackupManager.backupAll(fm, bos)
+
+        // Restoring into the same folder with REPLACE should leave the one project exactly as it was.
+        val temp1 = tmp()
+        val restored1 = BackupManager.restoreAll(fm, ByteArrayInputStream(bos.toByteArray()), temp1, BackupManager.Clash.REPLACE)
+        assertEquals(1, restored1)
+        assertEquals(1, fm.listProjects().size)
+        assertEquals("<h1>A</h1>", fm.readText(File(p, "index.html")))
+
+        // Restoring again with KEEP_BOTH should add a second, differently-named copy.
+        val temp2 = tmp()
+        val restored2 = BackupManager.restoreAll(fm, ByteArrayInputStream(bos.toByteArray()), temp2, BackupManager.Clash.KEEP_BOTH)
+        assertEquals(1, restored2)
+        assertEquals(2, fm.listProjects().size)
+    }
 }
