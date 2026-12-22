@@ -11,8 +11,8 @@ android {
         applicationId = "com.htmlplayforge.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.1.1"
     }
 
     // Signing values come from environment variables (set by GitHub Actions).
