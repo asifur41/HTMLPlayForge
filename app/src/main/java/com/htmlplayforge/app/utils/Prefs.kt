@@ -59,6 +59,14 @@ object Prefs {
     var autoCloseBrackets: Boolean
         get() = bool("auto_close_brackets", true)
         set(v) = setBool("auto_close_brackets", v)
+    /** The symbol keys (< > { } and more) you tap most move to the front of their row. */
+    var smartSymbols: Boolean
+        get() = bool("smart_symbols", true)
+        set(v) = setBool("smart_symbols", v)
+    /** Tap counts for the symbol keys, in SymbolUsage.DEFAULT order. Empty means "never tapped yet". */
+    var symbolCounts: String
+        get() = string("symbol_counts", "")
+        set(v) = setString("symbol_counts", v)
 
     // Preview
     var livePreview: Boolean

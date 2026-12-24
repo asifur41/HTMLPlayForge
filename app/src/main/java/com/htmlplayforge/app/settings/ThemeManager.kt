@@ -42,10 +42,24 @@ object ThemeManager {
     val CLASSIC = AppTheme("classic", "Classic", true, A or 0x000000, A or 0x33FF33, A or 0x0A0A0A, A or 0x33FF33,
         A or 0x33FF33, A or 0x00CC88, A or 0x5F8A5F, A or 0x33FF99, A or 0x33CCFF, A or 0x33FF33, A or 0x2E7D32)
 
-    val all = listOf(DAY, NIGHT, BLUISH, GREENISH, REDDISH, CLASSIC)
+    /**
+     * Three more fixed, font-locked looks, the same idea as Classic: free Monokai-family colour
+     * sets (not the paid "Monokai Pro" product), each one its own theme instead of a variant
+     * picked from a dropdown, to match how every other theme in this list already works.
+     */
+    val MONOKAI = AppTheme("monokai", "Monokai", true, A or 0x1E1F1C, A or 0xF8F8F2, A or 0x272822, A or 0xA6E22E,
+        A or 0xF92672, A or 0xE6DB74, A or 0x75715E, A or 0xAE81FF, A or 0x66D9EF, A or 0xA6E22E, A or 0x90908A)
+    val MONOKAI_SODA = AppTheme("monokai_soda", "Monokai Soda", true, A or 0x1A1A1A, A or 0xC4C5B5, A or 0x1A1A1A, A or 0xFA8419,
+        A or 0xF4005F, A or 0x98E024, A or 0x5E5E52, A or 0x9D65FF, A or 0x58D1EB, A or 0xF6F6EF, A or 0x4A4A41)
+    val MONOKAI_DARK_SODA = AppTheme("monokai_dark_soda", "Monokai Dark Soda", true, A or 0x242424, A or 0xF8F8F2, A or 0x242424, A or 0xFD971F,
+        A or 0xF92672, A or 0xFFEE99, A or 0x8C8C8C, A or 0xFF80F4, A or 0x66D9EF, A or 0xA6E22E, A or 0x3D3D3D)
 
-    /** Classic locks the font: Settings hides the font pickers while it is active. */
-    fun locksFont(t: AppTheme): Boolean = t.id == CLASSIC.id
+    val all = listOf(DAY, NIGHT, BLUISH, GREENISH, REDDISH, CLASSIC, MONOKAI, MONOKAI_SODA, MONOKAI_DARK_SODA)
+
+    private val fontLocked = setOf(CLASSIC.id, MONOKAI.id, MONOKAI_SODA.id, MONOKAI_DARK_SODA.id)
+
+    /** These themes lock the font: Settings hides the font pickers while one of them is active. */
+    fun locksFont(t: AppTheme): Boolean = t.id in fontLocked
 
     fun current(): AppTheme = all.firstOrNull { it.id == Prefs.theme } ?: NIGHT
 

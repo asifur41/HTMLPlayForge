@@ -2,7 +2,7 @@
 
 An offline HTML, CSS and JavaScript editor with live preview for Android.
 
-- Package: `com.htmlplayforge.app`, version 1.0.1, Android 8.0 and newer
+- Package: `com.htmlplayforge.app`, version 1.2.0, Android 8.0 and newer
 - No permissions, no internet access, no trackers, no ads
 - Signed release APK, not minified (the code is readable)
 - Built only by GitHub Actions (`.github/workflows/build-apk.yml`)
@@ -22,5 +22,6 @@ These are facts, not a promise that the app has no bugs.
   - `files/` projects, ZIP, import and export
   - `ui/` screens and views, `settings/` themes, fonts, settings, `utils/` helpers
 - `app/src/main/assets/samples` - 15 sample projects
-- `scripts/` - `fetch_fonts.sh`, `trust_report.sh`, `verify_repo.sh`, `make_hashes.sh`
+- `scripts/` - `fetch_fonts.sh`, `trust_report.sh`, `verify_repo.sh`, `make_hashes.sh`, `doctor.sh`
 - `ci.sh` - commit, push, wait for the build
+- `LICENSES.md`, `PRIVACY.md` - also shown inside the app, under Settings → About and Legal

@@ -21,6 +21,7 @@ import com.htmlplayforge.app.editor.EditState
 import com.htmlplayforge.app.editor.EmmetLite
 import com.htmlplayforge.app.editor.HtmlScanner
 import com.htmlplayforge.app.editor.Lang
+import com.htmlplayforge.app.editor.SymbolUsage
 import com.htmlplayforge.app.editor.UndoRedoManager
 import com.htmlplayforge.app.settings.AppTheme
 import com.htmlplayforge.app.settings.FontManager
@@ -46,6 +47,7 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
     private var redoBtn: ImageButton? = null
     private val toolButtons = ArrayList<ImageButton>()
     private val keyViews = ArrayList<TextView>()
+    private var symbolCounts: IntArray = SymbolUsage.parse(Prefs.symbolCounts)
 
     /** Called after every user change (typing, tools, undo/redo). */
     var onChange: () -> Unit = {}
@@ -148,13 +150,15 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
     }
 
     // ---------------------------------------------------- symbols
+    /** Default order, or most-tapped-first when "Smart symbol order" is on. */
+    private fun currentSymbolOrder(): List<String> =
+        if (Prefs.smartSymbols) SymbolUsage.order(symbolCounts) else SymbolUsage.DEFAULT
+
     private fun buildSymbols() {
         val col = LinearLayout(activity)
         col.orientation = VERTICAL
-        val rows = listOf(
-            listOf("<", ">", "/", "\"", "=", "{", "}", "(", ")", ";", ":", "Tab"),
-            listOf("#", ".", ",", "'", "[", "]", "-", "!", "&", "%", "*", "+", "|", "</>")
-        )
+        val ordered = currentSymbolOrder()
+        val rows = listOf(ordered.take(SymbolUsage.ROW1), ordered.drop(SymbolUsage.ROW1))
         for (r in rows) {
             val row = LinearLayout(activity)
             row.orientation = HORIZONTAL
@@ -175,6 +179,17 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
         symbolScroll.addView(col)
     }
 
+    /** Rebuilds the symbol rows (after a tap re-orders them, a reset, or the setting changes). */
+    private fun rebuildSymbolKeys() {
+        symbolScroll.removeAllViews()
+        keyViews.clear()
+        buildSymbols()
+        for (k in keyViews) {
+            k.setTextColor(theme.text)
+            k.background = Ui.roundBackground(Ui.withAlpha(theme.text, 0x1F), 8, activity)
+        }
+    }
+
     fun insertSymbol(sym: String) {
         when (sym) {
             "Tab" -> handleTab()
@@ -187,6 +202,11 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
             }
         }
         editor.requestFocus()
+        if (Prefs.smartSymbols) {
+            symbolCounts = SymbolUsage.bump(symbolCounts, sym)
+            Prefs.symbolCounts = SymbolUsage.serialize(symbolCounts)
+            rebuildSymbolKeys()
+        }
     }
 
     private fun handleTab() {
@@ -356,6 +376,8 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
         editor.autoCloseBrackets = Prefs.autoCloseBrackets
         editor.setWrap(Prefs.wordWrap)
         symbolScroll.visibility = if (Prefs.symbolPanel) View.VISIBLE else View.GONE
+        symbolCounts = SymbolUsage.parse(Prefs.symbolCounts) // picks up a reset made from Settings
+        rebuildSymbolKeys()
         editor.recolor()
     }
 

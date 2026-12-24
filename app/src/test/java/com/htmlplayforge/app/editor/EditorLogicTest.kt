@@ -75,4 +75,26 @@ class EditorLogicTest {
         assertNotNull(tags[1])
         assertTrue(tags[1].selfClosing)
     }
+
+    @Test fun symbolUsageOrdersByCountThenDefault() {
+        var counts = IntArray(SymbolUsage.DEFAULT.size)
+        assertEquals(SymbolUsage.DEFAULT, SymbolUsage.order(counts)) // untouched: default order
+        counts = SymbolUsage.bump(counts, "|") // near the end of DEFAULT
+        counts = SymbolUsage.bump(counts, "|")
+        counts = SymbolUsage.bump(counts, ";") // used once
+        val ordered = SymbolUsage.order(counts)
+        assertEquals("|", ordered[0]) // used twice: moves to the very front
+        assertEquals(";", ordered[1]) // used once: next
+        assertEquals("<", ordered[2]) // untouched, keeps default order (DEFAULT[0]) after the used ones
+        assertTrue(SymbolUsage.bump(counts, "not-a-symbol").contentEquals(counts)) // unknown symbol: ignored safely
+    }
+
+    @Test fun symbolUsagePersistsAndResets() {
+        val counts = SymbolUsage.bump(SymbolUsage.bump(IntArray(SymbolUsage.DEFAULT.size), "("), ")")
+        val stored = SymbolUsage.serialize(counts)
+        assertTrue(stored.startsWith("v1:"))
+        assertEquals(counts.toList(), SymbolUsage.parse(stored).toList())
+        assertEquals(IntArray(SymbolUsage.DEFAULT.size).toList(), SymbolUsage.parse("").toList()) // reset / first run
+        assertEquals(IntArray(SymbolUsage.DEFAULT.size).toList(), SymbolUsage.parse("garbage").toList())
+    }
 }

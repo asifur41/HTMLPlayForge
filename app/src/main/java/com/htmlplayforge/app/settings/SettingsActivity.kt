@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.htmlplayforge.app.R
+import com.htmlplayforge.app.editor.SymbolUsage
 import com.htmlplayforge.app.files.BackupManager
 import com.htmlplayforge.app.files.FileManager
 import com.htmlplayforge.app.files.StorageHelper
@@ -137,6 +138,8 @@ class SettingsActivity : AppCompatActivity() {
                 Row.Toggle("Auto-format on Run", "Tidy the code before every Run", { Prefs.autoFormatOnRun }, { Prefs.autoFormatOnRun = it }),
                 Row.Toggle("Line numbers", "Show numbers next to the code", { Prefs.lineNumbers }, { Prefs.lineNumbers = it }),
                 Row.Toggle("Symbol panel", "Keys for < > { } and more", { Prefs.symbolPanel }, { Prefs.symbolPanel = it }),
+                Row.Toggle("Smart symbol order", "The keys you tap most move to the front", { Prefs.smartSymbols }, { Prefs.smartSymbols = it }),
+                Row.Link("Reset symbol order", "Go back to the default order") { resetSymbolOrder() },
                 Row.Toggle("Word wrap", "Long lines continue on the next line", { Prefs.wordWrap }, { Prefs.wordWrap = it }),
                 Row.Toggle("Auto-close tags", "Typing > adds the closing tag", { Prefs.autoCloseTags }, { Prefs.autoCloseTags = it }),
                 Row.Toggle("Auto-close brackets", "Add the closing bracket or quote", { Prefs.autoCloseBrackets }, { Prefs.autoCloseBrackets = it })
@@ -217,6 +220,12 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showLegal(title: String, body: String) {
         MaterialAlertDialogBuilder(this).setTitle(title).setMessage(body).setPositiveButton("Close", null).show()
+    }
+
+    /** The live editor (in MainActivity) re-reads Prefs.symbolCounts next time it applies prefs. */
+    private fun resetSymbolOrder() {
+        Prefs.symbolCounts = SymbolUsage.serialize(IntArray(SymbolUsage.DEFAULT.size))
+        Ui.toast(this, "Symbol order reset")
     }
 
     private fun clearPreviewData() {
