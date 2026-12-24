@@ -108,14 +108,32 @@ class SettingsActivity : AppCompatActivity() {
             val list = ArrayList<Row>()
             list.add(Row.Segmented("Layout mode", listOf("Split" to LayoutModeManager.SPLIT, "Flip" to LayoutModeManager.FLIP),
                 { Prefs.layoutMode }, { LayoutModeManager.set(it) }))
-            list.add(Row.Choice("Theme", { ThemeManager.current().name }) {
-                val all = ThemeManager.all
-                pick("Theme", all.map { it.name }, all.indexOfFirst { it.id == Prefs.theme }) { i ->
-                    Prefs.theme = all[i].id
-                    ThemeManager.applyNightMode()
-                    recreate()
-                }
-            })
+            list.add(Row.Toggle("Multiple tabs", "Show a thin tab strip under the top bar so you can open more than one file at once",
+                { Prefs.multiTabs }, { v -> Prefs.multiTabs = v; refresh() }))
+            list.add(Row.Toggle("Monokai", "A Monokai-style look, with its own variant picker below",
+                { Prefs.monokaiOn }, { v -> Prefs.monokaiOn = v; ThemeManager.applyNightMode(); recreate() }))
+            if (Prefs.monokaiOn) {
+                list.add(Row.Choice("Theme", { "Monokai is on" }) {
+                    Ui.toast(this, "Turn off Monokai to pick a different theme")
+                })
+                list.add(Row.Choice("Monokai Variant", { ThemeManager.currentMonokaiVariant().name }) {
+                    val variants = ThemeManager.monokaiVariants
+                    pick("Monokai Variant", variants.map { it.name }, variants.indexOfFirst { it.id == Prefs.monokaiVariant }) { i ->
+                        Prefs.monokaiVariant = variants[i].id
+                        ThemeManager.applyNightMode()
+                        recreate()
+                    }
+                })
+            } else {
+                list.add(Row.Choice("Theme", { ThemeManager.current().name }) {
+                    val all = ThemeManager.all
+                    pick("Theme", all.map { it.name }, all.indexOfFirst { it.id == Prefs.theme }) { i ->
+                        Prefs.theme = all[i].id
+                        ThemeManager.applyNightMode()
+                        recreate()
+                    }
+                })
+            }
             if (locksFont) {
                 list.add(Row.Info("Font family", "Fixed by the Classic theme"))
                 list.add(Row.Info("Font size", "Fixed by the Classic theme"))

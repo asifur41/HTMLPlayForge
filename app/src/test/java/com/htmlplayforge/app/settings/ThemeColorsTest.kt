@@ -33,21 +33,42 @@ class ThemeColorsTest {
         assertEquals(0xFFFFE08A.toInt(), ThemeManager.GREENISH.number)
         assertEquals(0xFF1A0A0A.toInt(), ThemeManager.REDDISH.bg)
         assertEquals(0xFFF44336.toInt(), ThemeManager.REDDISH.accent)
-        assertEquals(9, ThemeManager.all.size)
+        assertEquals(5, ThemeManager.all.size)
     }
 
-    @Test fun monokaiFamilyMatchesTheTable() {
-        assertEquals(0xFF272822.toInt(), ThemeManager.MONOKAI.editorBg)
-        assertEquals(0xFFA6E22E.toInt(), ThemeManager.MONOKAI.accent)
-        assertEquals(0xFF1A1A1A.toInt(), ThemeManager.MONOKAI_SODA.bg)
-        assertEquals(0xFFFA8419.toInt(), ThemeManager.MONOKAI_SODA.accent)
-        assertEquals(0xFF242424.toInt(), ThemeManager.MONOKAI_DARK_SODA.bg)
-        assertEquals(0xFFFD971F.toInt(), ThemeManager.MONOKAI_DARK_SODA.accent)
+    @Test fun monokaiVariantsMatchTheTable() {
+        // Classic
+        assertEquals(0xFF272822.toInt(), ThemeManager.MONOKAI_CLASSIC.editorBg)
+        assertEquals(0xFFF8F8F2.toInt(), ThemeManager.MONOKAI_CLASSIC.text)
+        assertEquals(0xFFF92672.toInt(), ThemeManager.MONOKAI_CLASSIC.keyword)
+        assertEquals(0xFFE6DB74.toInt(), ThemeManager.MONOKAI_CLASSIC.string)
+        assertEquals(0xFFAE81FF.toInt(), ThemeManager.MONOKAI_CLASSIC.number)
+        assertEquals(0xFF66D9EF.toInt(), ThemeManager.MONOKAI_CLASSIC.attr)
+
+        // Monokai One
+        assertEquals(0xFF282C34.toInt(), ThemeManager.MONOKAI_ONE.editorBg)
+        assertEquals(0xFFABB2BF.toInt(), ThemeManager.MONOKAI_ONE.text)
+        assertEquals(0xFFE06C75.toInt(), ThemeManager.MONOKAI_ONE.keyword)
+        assertEquals(0xFF98C379.toInt(), ThemeManager.MONOKAI_ONE.accent)
+        assertEquals(0xFF61AFEF.toInt(), ThemeManager.MONOKAI_ONE.attr)
+
+        // Soda (the one light-UI variant)
+        assertFalse(ThemeManager.MONOKAI_SODA.dark)
+        assertEquals(0xFFF5F5F5.toInt(), ThemeManager.MONOKAI_SODA.editorBg)
+        assertEquals(0xFF2C2C2C.toInt(), ThemeManager.MONOKAI_SODA.text)
+        assertEquals(0xFFC41A68.toInt(), ThemeManager.MONOKAI_SODA.keyword)
+
+        // Dark Soda
+        assertEquals(0xFF1A1A1A.toInt(), ThemeManager.MONOKAI_DARK_SODA.editorBg)
+        assertEquals(0xFFF4005F.toInt(), ThemeManager.MONOKAI_DARK_SODA.keyword)
+        assertEquals(0xFFE0D561.toInt(), ThemeManager.MONOKAI_DARK_SODA.string)
+
+        assertEquals(4, ThemeManager.monokaiVariants.size)
     }
 
     @Test fun fontLockedThemesLockTheFont() {
-        assertTrue(ThemeManager.locksFont(ThemeManager.CLASSIC))
-        assertTrue(ThemeManager.locksFont(ThemeManager.MONOKAI))
+        assertTrue(ThemeManager.locksFont(ThemeManager.MONOKAI_CLASSIC))
+        assertTrue(ThemeManager.locksFont(ThemeManager.MONOKAI_ONE))
         assertTrue(ThemeManager.locksFont(ThemeManager.MONOKAI_SODA))
         assertTrue(ThemeManager.locksFont(ThemeManager.MONOKAI_DARK_SODA))
         assertFalse(ThemeManager.locksFont(ThemeManager.NIGHT))

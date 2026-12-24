@@ -26,9 +26,21 @@ object Prefs {
     var layoutMode: String
         get() = string("layout_mode", "split")
         set(v) = setString("layout_mode", v)
+    /** Off by default. When off, the tab strip stays hidden even if more than one file is open. */
+    var multiTabs: Boolean
+        get() = bool("multi_tabs", false)
+        set(v) = setBool("multi_tabs", v)
     var theme: String
         get() = string("theme", "night")
         set(v) = setString("theme", v)
+    /** When on, the editor uses one of the Monokai variants instead of [theme]. */
+    var monokaiOn: Boolean
+        get() = bool("monokai_on", false)
+        set(v) = setBool("monokai_on", v)
+    /** Which Monokai variant: one of ThemeManager.monokaiVariants' ids. */
+    var monokaiVariant: String
+        get() = string("monokai_variant", "monokai_classic")
+        set(v) = setString("monokai_variant", v)
     var font: String
         get() = string("font", "roboto_mono")
         set(v) = setString("font", v)

@@ -135,6 +135,7 @@ class MainActivity : AppCompatActivity() {
         topBar = LinearLayout(this)
         topBar.orientation = LinearLayout.HORIZONTAL
         topBar.gravity = Gravity.CENTER_VERTICAL
+        topBar.setPadding(0, 0, 0, 0)
         val menu = Ui.iconButton(this, R.drawable.ic_menu, appTheme.text, "Menu") { }
         menu.setOnClickListener { showMenu(menu) }
         topBar.addView(menu)
@@ -165,11 +166,11 @@ class MainActivity : AppCompatActivity() {
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 36))
         lp.marginEnd = Ui.dp(this, 10)
         topBar.addView(runBtn, lp)
-        root.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52)))
+        root.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         tabBar = TabBarView(this)
         tabBar.applyTheme(appTheme)
-        root.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 40)))
+        root.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 30)))
 
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
