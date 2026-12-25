@@ -8,13 +8,13 @@ import android.widget.Toast
 
 /** Every external link of the app lives here. Change a value here and rebuild. */
 object LinkOpener {
-    const val WEBSITE = "https://asifur-dev.blogspot.com/p/home.html?m=1&m=1"
-    const val DONATE = "https://asifur-dev.blogspot.com/p/donate.html?m=1"
+    const val WEBSITE = "https://asifur.pages.dev"
+    const val DONATE = "https://asifur.pages.dev/donate"
     const val EMAIL = "asifur2580@gmail.com"
     const val RELEASES = "https://github.com/asifur41/HTMLPlayForge/releases/latest"
     const val APK_DOWNLOAD = "https://github.com/asifur41/HTMLPlayForge/releases/latest/download/HTMLPlayForge.apk"
     const val COMMUNITY = "https://whatsapp.com/channel/0029VbE0cq51XquYut1bGi1p"
-    const val REVIEW = "https://asifur-dev.blogspot.com/2026/10/project-2.html?m=1"
+    const val REVIEW = "https://asifur.pages.dev/htmlplayforge"
 
     const val DEVELOPER_NAME = "Md Asifur Rahman"
     const val COUNTRY = "Bangladesh"
