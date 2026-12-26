@@ -82,12 +82,14 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
         statusBar.gravity = Gravity.CENTER_VERTICAL
         val p = Ui.dp(activity, 10)
         statusBar.setPadding(p, 0, p, 0)
-        statusPos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        statusSave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        statusPos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        statusSave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        statusSave.maxLines = 1
+        statusSave.ellipsize = android.text.TextUtils.TruncateAt.END
         statusPos.text = "Ln 1, Col 1"
         statusBar.addView(statusPos, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         statusBar.addView(statusSave, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        addView(statusBar, LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(activity, 26)))
+        addView(statusBar, LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(activity, 20)))
 
         editor.onCursorLine = { line, col ->
             statusPos.text = "Ln $line, Col $col"
@@ -258,9 +260,10 @@ class EditorView(private val activity: Activity) : LinearLayout(activity) {
 
     private fun refreshHints() {
         hintRow.removeAllViews()
-        if (editor.selectionStart != editor.selectionEnd) return
+        if (editor.selectionStart != editor.selectionEnd) { hintScroll.visibility = View.GONE; return }
         val cursor = editor.selectionStart
         val hints = CodeHints.suggest(text, cursor, editor.lang)
+        hintScroll.visibility = if (hints.isEmpty()) View.GONE else View.VISIBLE
         for (h in hints) {
             val chip = TextView(activity)
             chip.text = h.label

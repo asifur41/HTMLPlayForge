@@ -40,6 +40,9 @@ class CodeEditText(context: Context) : AppCompatEditText(context) {
     var autoCloseBrackets = true
     var errorLines: Set<Int> = emptySet()
         set(v) { field = v; invalidate() }
+    /** The one line a tap-to-jump just landed on (0 = none). Drawn as a full-width translucent band. */
+    var jumpHighlightLine: Int = 0
+        set(v) { field = v; invalidate() }
 
     /** Called after every change made by the user or by an editor tool (not by loading text). */
     var onUserChange: (() -> Unit)? = null
@@ -178,8 +181,20 @@ class CodeEditText(context: Context) : AppCompatEditText(context) {
         skipUndoNext = skipUndo
         updateGutter(false)
         scheduleHighlight(if ((text?.length ?: 0) > 20_000) 450L else 120L)
+        clearJumpHighlightIfEditedLineMatches()
         onUserChange?.invoke()
         skipUndoNext = false
+    }
+
+    /** The tap-to-jump band clears itself as soon as the person edits that exact line. */
+    private fun clearJumpHighlightIfEditedLineMatches() {
+        if (jumpHighlightLine <= 0) return
+        val t = text ?: return
+        try {
+            val idx = LineIndex(t.toString())
+            val editedLine = idx.lineOf(lastStart.coerceIn(0, t.length))
+            if (editedLine == jumpHighlightLine) jumpHighlightLine = 0
+        } catch (th: Throwable) { /* never let this break typing */ }
     }
 
     private fun scheduleHighlight(delay: Long) {
@@ -339,9 +354,28 @@ class CodeEditText(context: Context) : AppCompatEditText(context) {
 
     // ------------------------------------------------------- drawing
     override fun onDraw(canvas: Canvas) {
+        try { drawJumpHighlight(canvas) } catch (t: Throwable) { /* never crash while drawing */ }
         super.onDraw(canvas)
         if (!showLineNumbers) return
         try { drawGutter(canvas) } catch (t: Throwable) { /* never crash while drawing */ }
+    }
+
+    /** A translucent red band across the full width of the tap-to-jump line, drawn under the text. */
+    private fun drawJumpHighlight(canvas: Canvas) {
+        val line = jumpHighlightLine
+        if (line <= 0) return
+        val l = layout ?: return
+        val t = text ?: return
+        val idx = LineIndex(t.toString())
+        if (line > idx.lineCount) return
+        val off = idx.startOfLine(line)
+        val v = l.getLineForOffset(off)
+        val top = extendedPaddingTop
+        val x0 = scrollX.toFloat()
+        val bandLeft = x0 + (if (showLineNumbers) gutterWidth else 0)
+        val r = RectF(bandLeft, (top + l.getLineTop(v)).toFloat(), x0 + width.toFloat(), (top + l.getLineBottom(v)).toFloat())
+        fillPaint.color = 0x33D32F2F
+        canvas.drawRect(r, fillPaint)
     }
 
     private fun drawGutter(canvas: Canvas) {

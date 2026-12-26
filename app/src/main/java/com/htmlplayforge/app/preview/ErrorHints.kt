@@ -22,7 +22,9 @@ object ErrorHints {
         "Unexpected identifier" to
             "Something is missing just before this word, like a comma or a semicolon.",
         "Invalid or unexpected token" to
-            "There is a strange character or an unclosed quote on this line."
+            "There is a strange character or an unclosed quote on this line.",
+        "Script error." to
+            "This error came from a script loaded from outside your project, so the browser hides its details."
     )
 
     fun hintFor(message: String): String? {

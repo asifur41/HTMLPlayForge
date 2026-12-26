@@ -87,13 +87,6 @@ object Prefs {
     var runJavaScript: Boolean
         get() = bool("run_js", true)
         set(v) = setBool("run_js", v)
-    var showConsole: Boolean
-        get() = bool("show_console", true)
-        set(v) = setBool("show_console", v)
-    /** 0 means "Fit". */
-    var deviceWidth: Int
-        get() = int("device_width", 0)
-        set(v) = setInt("device_width", v)
     var askBeforeLink: Boolean
         get() = bool("ask_link", true)
         set(v) = setBool("ask_link", v)

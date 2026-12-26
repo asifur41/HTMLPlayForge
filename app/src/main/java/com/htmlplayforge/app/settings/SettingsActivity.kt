@@ -168,13 +168,6 @@ class SettingsActivity : AppCompatActivity() {
             val list = ArrayList<Row>()
             list.add(Row.Toggle("Live preview", "Refresh shortly after you stop typing", { Prefs.livePreview }, { Prefs.livePreview = it }))
             list.add(Row.Toggle("Run JavaScript", "Turn off to block scripts in the preview", { Prefs.runJavaScript }, { Prefs.runJavaScript = it }))
-            list.add(Row.Toggle("Show console", "Show messages and errors under the preview", { Prefs.showConsole }, { Prefs.showConsole = it }))
-            list.add(Row.Choice("Default device width", { if (Prefs.deviceWidth == 0) "Fit" else "${Prefs.deviceWidth} dp" }) {
-                val values = listOf(0, 360, 412, 768, 1024)
-                pick("Device width", values.map { if (it == 0) "Fit" else "$it dp" }, values.indexOf(Prefs.deviceWidth)) { i ->
-                    Prefs.deviceWidth = values[i]; refresh()
-                }
-            })
             list.add(Row.Link("Clear preview data", "Delete saved data of your pages (localStorage, cookies)") { clearPreviewData() })
             list.add(Row.Toggle("Ask before opening a link", "Ask first when a page link opens the browser", { Prefs.askBeforeLink }, { Prefs.askBeforeLink = it }))
             list

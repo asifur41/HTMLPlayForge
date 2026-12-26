@@ -68,12 +68,27 @@ class EditorLogicTest {
         assertTrue(CodeHints.suggest("hello", 5, Lang.PLAIN).isEmpty())
     }
 
+    @Test fun noAttributeHintsInsideAClosingTag() {
+        // A space after </html (or any closing tag) must never offer class/id/style chips.
+        assertTrue(CodeHints.suggest("<div></html ", 12, Lang.HTML).isEmpty())
+        assertTrue(CodeHints.suggest("<div></div", 10, Lang.HTML).isEmpty()) // still typing the name: no chips either
+        // Sanity check the fix did not disturb the opening-tag case it shares code with.
+        assertTrue(CodeHints.suggest("<div ", 5, Lang.HTML).any { it.label == "class" })
+    }
+
     @Test fun scannerFindsTagsAndAttributes() {
         val tags = HtmlScanner.scan("<img src=\"a.png\" alt='x'><br/><!-- <p> --><script>if (a<b) {}</script>")
         assertEquals(listOf("img", "br", "script", "script"), tags.map { it.name })
         assertEquals("a.png", tags[0].attrs.first { it.first == "src" }.second)
         assertNotNull(tags[1])
         assertTrue(tags[1].selfClosing)
+    }
+
+    @Test fun scannerFindsMissingEquals() {
+        val ok = HtmlScanner.scan("<a href=\"https://x\">").first()
+        assertEquals(-1, ok.missingEqualsAt) // a normal attribute is never flagged
+        val bad = HtmlScanner.scan("<a href \"https://x\">").first()
+        assertTrue(bad.missingEqualsAt >= 0) // name, then a quote with no "=" in between
     }
 
     @Test fun symbolUsageOrdersByCountThenDefault() {

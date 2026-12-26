@@ -8,7 +8,9 @@ data class HtmlTag(
     val start: Int,
     val end: Int,
     val attrs: List<Pair<String, String?>>,
-    val badQuote: Boolean
+    val badQuote: Boolean,
+    /** Offset of a quoted value found with no attribute name "=" before it (missing "="), or -1. */
+    val missingEqualsAt: Int = -1
 )
 
 /** Finds tags in HTML. Skips comments, doctype and the insides of script/style/textarea/title. */
@@ -45,12 +47,15 @@ object HtmlScanner {
             val attrs = ArrayList<Pair<String, String?>>()
             var bad = false
             var selfClosing = false
+            var missingEq = -1
             while (j < n && text[j] != '>') {
                 val ch = text[j]
                 if (ch == '/') { selfClosing = true; j++; continue }
                 if (ch.isWhitespace()) { j++; continue }
                 selfClosing = false
                 if (ch == '"' || ch == '\'') {
+                    // A quote here, not right after a name="...", means the "=" is missing.
+                    if (missingEq < 0) missingEq = j
                     val e = text.indexOf(ch, j + 1)
                     if (e < 0) { bad = true; j = n } else j = e + 1
                     continue
@@ -80,7 +85,7 @@ object HtmlScanner {
                 attrs.add(Pair(an, value))
             }
             val end = if (j < n) j + 1 else n
-            tags.add(HtmlTag(name, closing, selfClosing && !closing, i, end, attrs, bad))
+            tags.add(HtmlTag(name, closing, selfClosing && !closing, i, end, attrs, bad, missingEq))
             i = end
             if (!closing && !selfClosing && name in RAW) {
                 val f = text.indexOf("</$name", i, ignoreCase = true)

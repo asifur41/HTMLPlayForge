@@ -12,8 +12,6 @@ interface PaneLayout {
     fun showPreview()
     fun showEditor()
     val isPreviewShown: Boolean
-    var onReload: () -> Unit
-    var onConsoleToggle: () -> Unit
     var onBackToEditor: () -> Unit
     fun applyTheme(t: AppTheme)
     /** Removes both views from this layout so another layout can use them. */

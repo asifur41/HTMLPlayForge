@@ -3,6 +3,7 @@ package com.htmlplayforge.app
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -10,8 +11,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.PopupWindow
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,8 +25,7 @@ import com.htmlplayforge.app.editor.HtmlLint
 import com.htmlplayforge.app.editor.Lang
 import com.htmlplayforge.app.files.FileManager
 import com.htmlplayforge.app.files.StorageHelper
-import com.htmlplayforge.app.preview.ConsoleEntry
-import com.htmlplayforge.app.preview.Level
+import com.htmlplayforge.app.preview.Diagnostic
 import com.htmlplayforge.app.settings.AppTheme
 import com.htmlplayforge.app.settings.LayoutModeManager
 import com.htmlplayforge.app.settings.SettingsActivity
@@ -63,8 +65,8 @@ class MainActivity : AppCompatActivity() {
     var currentFile: File? = null
     var dirty = false
     private var hasRun = false
-    private var lintLines: Set<Int> = emptySet()
-    private val runtimeLines = HashSet<Int>()
+    /** Every current diagnostic (static HTML/CSS checks, plus runtime ones as they arrive). */
+    private var diagnostics: List<Diagnostic> = emptyList()
 
     // result launchers (must be created before the activity starts)
     var pendingCreate: ((Uri) -> Unit)? = null
@@ -114,9 +116,8 @@ class MainActivity : AppCompatActivity() {
         preview = PreviewView(this)
         buildScreen()
         editorView.onChange = { onEditorChanged() }
-        preview.onEntryClick = { jumpTo(it) }
-        preview.onConsoleEntry = { onConsole(it) }
-        preview.onCopy = { editorView.copyAll() }
+        preview.onDiagnosticClick = { jumpToDiagnostic(it) }
+        preview.onRuntimeDiagnostic = { addRuntimeDiagnostic(it) }
         preview.onLoadingChanged = { loading -> runBtn.text = if (loading) "Reload" else "Run" }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -148,6 +149,11 @@ class MainActivity : AppCompatActivity() {
         fileNameView.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         topBar.addView(fileNameView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
+        val copy = Ui.iconButton(this, R.drawable.ic_copy, appTheme.text, "Copy") { copyCurrentFile() }
+        val copyLp = LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44))
+        copyLp.marginEnd = Ui.dp(this, 4)
+        topBar.addView(copy, copyLp)
+
         runBtn = TextView(this)
         runBtn.text = "Run"
         runBtn.textSize = 15f
@@ -170,7 +176,7 @@ class MainActivity : AppCompatActivity() {
 
         tabBar = TabBarView(this)
         tabBar.applyTheme(appTheme)
-        root.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 30)))
+        root.addView(tabBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 34)))
 
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -184,11 +190,6 @@ class MainActivity : AppCompatActivity() {
         pane = if (LayoutModeManager.isFlip) FlipLayoutView(this) else com.htmlplayforge.app.ui.SplitLayoutView(this)
         shownMode = Prefs.layoutMode
         pane.setContent(editorView, preview)
-        pane.onReload = { runPreview(fromRun = false) }
-        pane.onConsoleToggle = {
-            preview.isConsoleVisible = !preview.isConsoleVisible
-            Prefs.showConsole = preview.isConsoleVisible
-        }
         pane.onBackToEditor = { pane.showEditor() }
         content.addView(pane.root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         pane.applyTheme(appTheme)
@@ -220,7 +221,8 @@ class MainActivity : AppCompatActivity() {
 
     // -------------------------------------------------------------- tabs
     private fun rebuildTabBar() {
-        tabBar.render(tabManager.tabs, tabManager.activeIndex, onTap = { i -> switchTab(i) }, onClose = { i -> closeTab(i) })
+        tabBar.render(tabManager.tabs, tabManager.activeIndex,
+            onTap = { i -> switchTab(i) }, onClose = { i -> closeTab(i) }, onAdd = { actions.newFile() })
     }
 
     /** Copies the live editor state back into the tab that is currently showing. */
@@ -243,7 +245,10 @@ class MainActivity : AppCompatActivity() {
         val f = t.file
         val proj = projectDir
         if (f != null && proj != null) { Prefs.lastProject = proj.name; Prefs.lastFile = fm.relativePath(proj, f) }
-        lintLines = emptySet(); runtimeLines.clear(); editorView.setErrorLines(emptySet())
+        diagnostics = emptyList()
+        preview.showDiagnostics(diagnostics)
+        editorView.setErrorLines(emptySet())
+        editorView.editor.jumpHighlightLine = 0
         refreshTitle()
     }
 
@@ -440,11 +445,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun onConsole(e: ConsoleEntry) {
-        if (e.level == Level.ERROR && e.line > 0 && e.file != null && e.file == currentRel()) {
-            runtimeLines.add(e.line)
-            editorView.setErrorLines(lintLines + runtimeLines)
-        }
+    /** Copies the file currently in the editor — the same text in Editor mode or Preview mode. */
+    private fun copyCurrentFile() { editorView.copyAll() }
+
+    /** A runtime JS error or console.error arrived from the WebView while it was showing. */
+    private fun addRuntimeDiagnostic(d: Diagnostic) {
+        diagnostics = (diagnostics + d).takeLast(100)
+        refreshDiagnosticsUi()
+    }
+
+    private fun refreshDiagnosticsUi() {
+        preview.showDiagnostics(diagnostics)
+        editorView.setErrorLines(diagnostics.filter { it.file == currentRel() }.map { it.line }.toSet())
     }
 
     private fun currentRel(): String? {
@@ -453,16 +465,27 @@ class MainActivity : AppCompatActivity() {
         return fm.relativePath(p, f)
     }
 
-    private fun jumpTo(e: ConsoleEntry) {
-        val file = e.file ?: return
-        if (file == currentRel()) { pane.showEditor(); editorView.jumpToLine(e.line); return }
+    private fun jumpToDiagnostic(d: Diagnostic) {
+        if (d.file == currentRel()) {
+            val safeLine = d.line.coerceIn(1, editorView.editor.logicalLines())
+            pane.showEditor()
+            editorView.jumpToLine(safeLine)
+            editorView.editor.jumpHighlightLine = safeLine
+            return
+        }
         val p = projectDir ?: return
-        val target = fm.resolve(p, file)
-        if (target != null && target.isFile) openFile(target, e.line)
+        val target = fm.resolve(p, d.file) ?: return
+        if (!target.isFile) return
+        // openFile() jumps to the right line itself once the file is showing (synchronously if
+        // the tab is already open, or after it finishes reading the file from disk otherwise).
+        openFile(target, d.line)
+        if (tabManager.indexOfFile(target) >= 0) editorView.editor.jumpHighlightLine = d.line.coerceIn(1, editorView.editor.logicalLines())
     }
 
     // ------------------------------------------------------------ run
     private fun runPreview(fromRun: Boolean) {
+        // "Auto-format on Run" happens first, so every reported line number matches what is
+        // actually on screen afterward (the static checks below run on this same, final text).
         if (fromRun && Prefs.autoFormatOnRun && editorView.lang != Lang.PLAIN) {
             val t = editorView.text
             val out = CodeFormatter.format(t, editorView.lang)
@@ -475,7 +498,7 @@ class MainActivity : AppCompatActivity() {
         val proj = projectDir
         var entry: String? = null
         val label: String
-        runtimeLines.clear()
+        editorView.editor.jumpHighlightLine = 0 // a fresh Run always clears the last tap-to-jump band
         if (file != null && proj != null) {
             preview.setProjectRoot(proj)
             preview.clearOverrides()
@@ -501,12 +524,8 @@ class MainActivity : AppCompatActivity() {
         hasRun = true
         if (fromRun) { hideKeyboard(); pane.showPreview() }
         if (entry == null) preview.showMessage(NO_PAGE) else preview.load(entry)
-        if (fromRun && lang == Lang.HTML && entry == label) {
-            val issues = HtmlLint.lint(text)
-            preview.showLint(issues, label)
-            lintLines = issues.map { it.line }.toSet()
-        } else lintLines = emptySet()
-        editorView.setErrorLines(lintLines)
+        diagnostics = if (fromRun && lang == Lang.HTML && entry == label) HtmlLint.diagnostics(text, label) else emptyList()
+        refreshDiagnosticsUi()
     }
 
     private fun hideKeyboard() {
@@ -515,32 +534,82 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ----------------------------------------------------------- menu
+    private class MenuRow(val label: String, val icon: Int, val action: () -> Unit)
+
+    /**
+     * The hamburger menu: a plain PopupMenu always puts its icon on the left, so this is a
+     * hand-built popup instead — each row is label (start) then icon (end), same labels, same
+     * order, same actions as before. Scrolls by itself if the list is taller than the screen.
+     */
     private fun showMenu(anchor: View) {
-        val m = PopupMenu(this, anchor)
-        val names = listOf(
-            "New File", "New Project", "Open File / Project", "Sample Projects", "Save", "Save As",
-            "Rename Current File", "Export", "Share Code...", "Settings", "Report Bug", "Donate", "About"
+        val rows = listOf(
+            MenuRow("New File", R.drawable.ic_file) { actions.newFile() },
+            MenuRow("New Project", R.drawable.ic_folder) { actions.newProject() },
+            MenuRow("Open File / Project", R.drawable.ic_open) { actions.openBrowser() },
+            MenuRow("Sample Projects", R.drawable.ic_samples) { actions.samples() },
+            MenuRow("Save", R.drawable.ic_save) { saveNow() },
+            MenuRow("Save As", R.drawable.ic_save) { actions.saveAs() },
+            MenuRow("Rename Current File", R.drawable.ic_edit) { actions.renameCurrent() },
+            MenuRow("Export", R.drawable.ic_upload) { actions.export() },
+            MenuRow("Share Code...", R.drawable.ic_share) { actions.share() },
+            MenuRow("Settings", R.drawable.ic_tune) { startActivity(Intent(this, SettingsActivity::class.java)) },
+            MenuRow("Report Bug", R.drawable.ic_bug) { com.htmlplayforge.app.utils.BugReport.send(this) },
+            MenuRow("Donate", R.drawable.ic_heart) { com.htmlplayforge.app.utils.LinkOpener.open(this, com.htmlplayforge.app.utils.LinkOpener.DONATE) },
+            MenuRow("About", R.drawable.ic_info) { actions.about() }
         )
-        names.forEachIndexed { i, s -> m.menu.add(0, i, i, s) }
-        m.setOnMenuItemClickListener {
-            when (it.itemId) {
-                0 -> actions.newFile()
-                1 -> actions.newProject()
-                2 -> actions.openBrowser()
-                3 -> actions.samples()
-                4 -> saveNow()
-                5 -> actions.saveAs()
-                6 -> actions.renameCurrent()
-                7 -> actions.export()
-                8 -> actions.share()
-                9 -> startActivity(Intent(this, SettingsActivity::class.java))
-                10 -> com.htmlplayforge.app.utils.BugReport.send(this)
-                11 -> com.htmlplayforge.app.utils.LinkOpener.open(this, com.htmlplayforge.app.utils.LinkOpener.DONATE)
-                12 -> actions.about()
-            }
-            true
+
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.setBackgroundColor(appTheme.bg)
+
+        lateinit var popup: PopupWindow
+        val rowBgOut = android.util.TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackground, rowBgOut, true)
+
+        for (r in rows) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            val hp = Ui.dp(this, 16)
+            row.setPadding(hp, Ui.dp(this, 13), hp, Ui.dp(this, 13))
+            row.setBackgroundResource(rowBgOut.resourceId)
+            row.isClickable = true
+            row.isFocusable = true
+
+            val label = TextView(this)
+            label.text = r.label
+            label.textSize = 15f
+            label.maxLines = 1
+            label.setTextColor(appTheme.text)
+            row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            val icon = ImageView(this)
+            icon.setImageResource(r.icon)
+            icon.imageTintList = android.content.res.ColorStateList.valueOf(appTheme.text)
+            val iconLp = LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22))
+            iconLp.marginStart = Ui.dp(this, 20)
+            row.addView(icon, iconLp)
+
+            row.setOnClickListener { popup.dismiss(); r.action() }
+            column.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        m.show()
+
+        val scroll = ScrollView(this)
+        scroll.isVerticalScrollBarEnabled = true
+        scroll.addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val width = Ui.dp(this, 260)
+        val maxHeight = (resources.displayMetrics.heightPixels * 0.72).toInt()
+        popup = PopupWindow(scroll, width, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        popup.isOutsideTouchable = true
+        popup.elevation = Ui.dp(this, 8).toFloat()
+        popup.setBackgroundDrawable(ColorDrawable(appTheme.bg))
+        scroll.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        if (scroll.measuredHeight > maxHeight) popup.height = maxHeight
+        popup.showAsDropDown(anchor)
     }
 
     // ------------------------------------------------------ lifecycle

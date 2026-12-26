@@ -13,9 +13,9 @@ import com.htmlplayforge.app.utils.Prefs
 import com.htmlplayforge.app.utils.Ui
 
 /**
- * Shows every open file as a small tab. Tap to switch, tap the x to close.
- * Only shown at all when Prefs.multiTabs is on; also hidden by itself (height 0) when
- * only one tab is open, so a single-file session always looks exactly like before.
+ * Shows every open file as a small pill, plus a trailing + to start a new one.
+ * Shown only when Prefs.multiTabs is on; vanishes completely (height 0) when off,
+ * even if just one file is open, so toggling it is always visible right away.
  */
 class TabBarView(context: Context) : HorizontalScrollView(context) {
     private val row = LinearLayout(context)
@@ -28,9 +28,9 @@ class TabBarView(context: Context) : HorizontalScrollView(context) {
         addView(row)
     }
 
-    fun render(tabs: List<EditorTab>, activeIndex: Int, onTap: (Int) -> Unit, onClose: (Int) -> Unit) {
+    fun render(tabs: List<EditorTab>, activeIndex: Int, onTap: (Int) -> Unit, onClose: (Int) -> Unit, onAdd: () -> Unit) {
         row.removeAllViews()
-        val show = Prefs.multiTabs && tabs.size > 1
+        val show = Prefs.multiTabs
         visibility = if (show) VISIBLE else GONE
         if (!show) return
         val t = theme ?: return
@@ -41,15 +41,16 @@ class TabBarView(context: Context) : HorizontalScrollView(context) {
             val selected = i == activeIndex
             val ph = Ui.dp(context, 10)
             chip.setPadding(ph, Ui.dp(context, 4), Ui.dp(context, 4), Ui.dp(context, 4))
-            chip.background = Ui.roundBackground(if (selected) Ui.withAlpha(t.accent, 0x33) else Ui.withAlpha(t.text, 0x11), 8, context)
-            if (tab.dirty) chip.addView(Ui.dot(context, t.accent))
+            chip.background = Ui.roundBackground(if (selected) t.accent else Ui.withAlpha(t.text, 0x11), 14, context)
+            if (tab.dirty) chip.addView(Ui.dot(context, if (selected) 0xFFFFFFFF.toInt() else t.accent))
             val label = TextView(context)
             label.text = tab.displayName
             label.maxLines = 1
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            label.setTextColor(if (selected) t.text else Ui.withAlpha(t.text, 0xAA))
+            label.setTextColor(if (selected) 0xFFFFFFFF.toInt() else Ui.withAlpha(t.text, 0xAA))
             chip.addView(label)
-            val close = Ui.iconButton(context, R.drawable.ic_close, Ui.withAlpha(t.text, 0xAA), "Close ${tab.displayName}") { onClose(i) }
+            val closeTint = if (selected) 0xFFFFFFFF.toInt() else Ui.withAlpha(t.text, 0xAA)
+            val close = Ui.iconButton(context, R.drawable.ic_close, closeTint, "Close ${tab.displayName}") { onClose(i) }
             close.layoutParams = LinearLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 22))
             close.setPadding(Ui.dp(context, 3), Ui.dp(context, 3), Ui.dp(context, 3), Ui.dp(context, 3))
             chip.addView(close)
@@ -61,6 +62,18 @@ class TabBarView(context: Context) : HorizontalScrollView(context) {
             lp.bottomMargin = Ui.dp(context, 2)
             row.addView(chip, lp)
         }
+        val add = TextView(context)
+        add.text = "+"
+        add.gravity = Gravity.CENTER
+        add.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        add.setTextColor(t.text)
+        add.contentDescription = "New file"
+        add.background = Ui.roundBackground(Ui.withAlpha(t.text, 0x1F), 15, context)
+        add.setOnClickListener { onAdd() }
+        val addLp = LinearLayout.LayoutParams(Ui.dp(context, 30), Ui.dp(context, 30))
+        addLp.marginStart = Ui.dp(context, 2)
+        addLp.gravity = Gravity.CENTER_VERTICAL
+        row.addView(add, addLp)
     }
 
     fun applyTheme(t: AppTheme) {

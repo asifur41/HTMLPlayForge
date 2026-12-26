@@ -1,5 +1,6 @@
 package com.htmlplayforge.app.editor
 
+import com.htmlplayforge.app.preview.Diagnostic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,5 +44,42 @@ class LintTest {
 
     @Test fun blankTextGivesNothing() {
         assertEquals(0, HtmlLint.lint("   ").size)
+    }
+
+    @Test fun everyIssueHasATip() {
+        val r = HtmlLint.lint("<div><span>text</div>")
+        assertTrue(r.isNotEmpty())
+        assertTrue(r.all { it.tip.isNotEmpty() })
+    }
+
+    @Test fun missingEqualsIsFound() {
+        val r = HtmlLint.lint("<a href \"https://example.com\">text</a>")
+        assertTrue(r.any { it.message.contains("Missing \"=\"") })
+        assertTrue(r.any { it.tip.contains("=\" sign") })
+    }
+
+    @Test fun diagnosticsCarryTheGivenFileName() {
+        val d = HtmlLint.diagnostics("<div><span>text</div>", "about.html")
+        assertTrue(d.isNotEmpty())
+        assertEquals("about.html", d.first().file)
+        assertEquals(Diagnostic.Source.HTML, d.first().source)
+    }
+
+    @Test fun cssBraceMismatchIsFound() {
+        val style = "<style>\na {\n  color: red;\n</style>" // the rule's "}" is missing
+        val r = HtmlLint.lint(good.replace("</head>", style + "</head>"))
+        assertTrue(r.any { it.source == Diagnostic.Source.CSS && it.message.contains("{") })
+    }
+
+    @Test fun cssMissingColonOnKnownPropertyIsFound() {
+        val style = "<style>\na {\n  color red;\n}\n</style>" // missing ":" after a known property
+        val r = HtmlLint.lint(good.replace("</head>", style + "</head>"))
+        assertTrue(r.any { it.source == Diagnostic.Source.CSS && it.message.contains("\":\"") })
+    }
+
+    @Test fun cssValidRuleHasNoFalseAlarm() {
+        val style = "<style>\na {\n  color: red;\n  margin: 0 auto;\n}\n</style>"
+        val r = HtmlLint.lint(good.replace("</head>", style + "</head>"))
+        assertTrue(r.none { it.source == Diagnostic.Source.CSS })
     }
 }

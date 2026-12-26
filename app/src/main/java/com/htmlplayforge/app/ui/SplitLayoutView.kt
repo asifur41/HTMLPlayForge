@@ -1,32 +1,31 @@
 package com.htmlplayforge.app.ui
 
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.TextView
-import com.htmlplayforge.app.R
 import com.htmlplayforge.app.settings.AppTheme
 import com.htmlplayforge.app.settings.ThemeManager
 import com.htmlplayforge.app.utils.Prefs
 import com.htmlplayforge.app.utils.Ui
 
-/** Editor on top, preview below, a draggable divider in between. */
+/**
+ * Editor on top, preview below, a slim draggable grip in between (no label, no icons: the
+ * WebView renders straight into the reclaimed space).
+ */
 class SplitLayoutView(context: Context) : LinearLayout(context), PaneLayout {
     private val editorHost = LinearLayout(context)
     private val previewHost = LinearLayout(context)
     private val divider = LinearLayout(context)
-    private val label = TextView(context)
+    private val grip = View(context)
     private var theme: AppTheme = ThemeManager.current()
     private val minPreviewPx = Ui.dp(context, 72)
-    private val dividerPx = Ui.dp(context, 40)
+    private val dividerPx = Ui.dp(context, 16)
     private var ratio = Prefs.splitRatio
-    private val tintables = ArrayList<android.widget.ImageButton>()
 
     override val root: View get() = this
-    override var onReload: () -> Unit = {}
-    override var onConsoleToggle: () -> Unit = {}
     override var onBackToEditor: () -> Unit = {}
     override val isPreviewShown: Boolean get() = true
 
@@ -36,17 +35,9 @@ class SplitLayoutView(context: Context) : LinearLayout(context), PaneLayout {
         previewHost.orientation = VERTICAL
 
         divider.orientation = HORIZONTAL
-        divider.gravity = Gravity.CENTER_VERTICAL
-        divider.setPadding(Ui.dp(context, 12), 0, 0, 0)
-        label.text = "PREVIEW"
-        label.textSize = 12f
-        label.letterSpacing = 0.1f
-        divider.addView(label, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        val reload = Ui.iconButton(context, R.drawable.ic_refresh, theme.text, "Reload preview") { onReload() }
-        val console = Ui.iconButton(context, R.drawable.ic_console, theme.text, "Show or hide console") { onConsoleToggle() }
-        tintables.add(reload); tintables.add(console)
-        divider.addView(reload)
-        divider.addView(console)
+        divider.gravity = Gravity.CENTER
+        val gripLp = LayoutParams(Ui.dp(context, 32), Ui.dp(context, 4))
+        divider.addView(grip, gripLp)
         divider.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> true
@@ -106,8 +97,10 @@ class SplitLayoutView(context: Context) : LinearLayout(context), PaneLayout {
         theme = t
         setBackgroundColor(t.bg)
         divider.setBackgroundColor(t.editorBg)
-        label.setTextColor(t.gutter)
-        for (b in tintables) b.imageTintList = android.content.res.ColorStateList.valueOf(t.text)
+        val g = GradientDrawable()
+        g.cornerRadius = Ui.dp(context, 2).toFloat()
+        g.setColor(Ui.withAlpha(t.text, 0x55))
+        grip.background = g
     }
 
     override fun detach() {

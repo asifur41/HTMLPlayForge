@@ -2,14 +2,12 @@ package com.htmlplayforge.app.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
-import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
@@ -23,16 +21,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.htmlplayforge.app.R
-import com.htmlplayforge.app.editor.LintIssue
-import com.htmlplayforge.app.preview.ConsoleEntry
 import com.htmlplayforge.app.preview.ConsoleParser
-import com.htmlplayforge.app.preview.Level
+import com.htmlplayforge.app.preview.Diagnostic
+import com.htmlplayforge.app.preview.ErrorHints
 import com.htmlplayforge.app.preview.PreviewSecurity
 import com.htmlplayforge.app.preview.ProjectPathHandler
 import com.htmlplayforge.app.settings.AppTheme
@@ -40,12 +36,13 @@ import com.htmlplayforge.app.settings.ThemeManager
 import com.htmlplayforge.app.utils.LinkOpener
 import com.htmlplayforge.app.utils.Prefs
 import com.htmlplayforge.app.utils.Ui
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 
 /**
- * The preview: a locked-down WebView that shows the project through WebViewAssetLoader,
- * a row of device widths, and the console drawer.
+ * The preview: a locked-down WebView, filling 100% of the space it is given, plus the
+ * error/tip panel underneath it (empty and invisible when there is nothing to report).
  */
 class PreviewView(private val activity: Activity) : LinearLayout(activity) {
     private val pathHandler = ProjectPathHandler()
@@ -54,98 +51,26 @@ class PreviewView(private val activity: Activity) : LinearLayout(activity) {
         .addPathHandler("/", pathHandler)
         .build()
 
-    private val presetRow = LinearLayout(activity)
     private val webHost = FrameLayout(activity)
-    val console = ConsoleView(activity)
+    val diagnosticsPanel = DiagnosticsPanel(activity)
     private var webView: WebView? = null
     private var lastUrl: String? = null
     private var theme: AppTheme = ThemeManager.current()
-    private val presetChips = ArrayList<TextView>()
-    private val presets = listOf(0 to "Fit", 360 to "360", 412 to "412", 768 to "768", 1024 to "1024")
 
     /** True while a page is loading (Run button shows Reload when false). */
     var onLoadingChanged: (Boolean) -> Unit = {}
-    /** The person tapped a console entry that has a file. */
-    var onEntryClick: (ConsoleEntry) -> Unit = {}
-    /** Every console message, so the editor can mark error lines. */
-    var onConsoleEntry: (ConsoleEntry) -> Unit = {}
-    /** Copy was tapped. */
-    var onCopy: () -> Unit = {}
-
-    var isConsoleVisible: Boolean
-        get() = console.visibility == View.VISIBLE
-        set(v) { console.visibility = if (v) View.VISIBLE else View.GONE }
+    /** The person tapped an error header in the diagnostics panel. */
+    var onDiagnosticClick: (Diagnostic) -> Unit = {}
+    /** A runtime JS error or an intercepted console.error arrived from the page. */
+    var onRuntimeDiagnostic: (Diagnostic) -> Unit = {}
 
     init {
         orientation = VERTICAL
-        buildPresetRow()
-        addView(presetRow, LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(activity, 40)))
         addView(webHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(console, LayoutParams(LayoutParams.MATCH_PARENT, 0, 0.8f))
-        console.onEntryClick = { onEntryClick(it) }
-        isConsoleVisible = Prefs.showConsole
+        addView(diagnosticsPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        diagnosticsPanel.onEntryClick = { onDiagnosticClick(it) }
         createWebView()
-        webHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyWidth() }
         applyTheme(theme)
-    }
-
-    // ------------------------------------------------------ toolbar
-    private fun buildPresetRow() {
-        presetRow.orientation = HORIZONTAL
-        presetRow.gravity = Gravity.CENTER_VERTICAL
-        val scroll = HorizontalScrollView(activity)
-        scroll.isHorizontalScrollBarEnabled = false
-        val chipRow = LinearLayout(activity)
-        chipRow.orientation = HORIZONTAL
-        chipRow.gravity = Gravity.CENTER_VERTICAL
-        for ((w, label) in presets) {
-            val chip = TextView(activity)
-            chip.text = label
-            chip.textSize = 13f
-            val ph = Ui.dp(activity, 12)
-            chip.setPadding(ph, Ui.dp(activity, 6), ph, Ui.dp(activity, 6))
-            chip.setOnClickListener { Prefs.deviceWidth = w; applyWidth(); styleChips() }
-            val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-            lp.marginStart = Ui.dp(activity, 6)
-            chipRow.addView(chip, lp)
-            presetChips.add(chip)
-        }
-        scroll.addView(chipRow)
-        presetRow.addView(scroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-        presetRow.addView(Ui.iconButton(activity, R.drawable.ic_copy, theme.text, "Copy page code") { onCopy() })
-    }
-
-    private fun styleChips() {
-        for ((i, chip) in presetChips.withIndex()) {
-            val selected = presets[i].first == Prefs.deviceWidth
-            chip.setTextColor(if (selected) 0xFFFFFFFF.toInt() else theme.text)
-            chip.background = Ui.roundBackground(if (selected) theme.accent else Ui.withAlpha(theme.text, 0x22), 16, activity)
-        }
-    }
-
-    fun applyTheme(t: AppTheme) {
-        theme = t
-        setBackgroundColor(t.bg)
-        presetRow.setBackgroundColor(t.bg)
-        webHost.setBackgroundColor(if (t.dark) 0xFF111111.toInt() else 0xFFE0E0E0.toInt())
-        console.applyTheme(t)
-        styleChips()
-        // icon tint of the copy button
-        val copy = presetRow.getChildAt(presetRow.childCount - 1)
-        if (copy is android.widget.ImageButton) copy.imageTintList = android.content.res.ColorStateList.valueOf(t.text)
-    }
-
-    private fun applyWidth() {
-        val wv = webView ?: return
-        val w = Prefs.deviceWidth
-        val hostW = webHost.width
-        val want = if (w <= 0 || hostW <= 0 || Ui.dp(activity, w) >= hostW) ViewGroup.LayoutParams.MATCH_PARENT else Ui.dp(activity, w)
-        val lp = wv.layoutParams as? FrameLayout.LayoutParams
-        if (lp != null && lp.width != want) {
-            lp.width = want
-            lp.gravity = Gravity.CENTER_HORIZONTAL
-            wv.layoutParams = lp
-        }
     }
 
     // ----------------------------------------------------- web view
@@ -170,6 +95,8 @@ class PreviewView(private val activity: Activity) : LinearLayout(activity) {
         s.setSupportZoom(true)
         s.builtInZoomControls = false
         WebView.setWebContentsDebuggingEnabled(false)
+
+        installErrorBridge(wv)
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -196,18 +123,9 @@ class PreviewView(private val activity: Activity) : LinearLayout(activity) {
         }
 
         wv.webChromeClient = object : WebChromeClient() {
-            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                val level = when (m.messageLevel()) {
-                    ConsoleMessage.MessageLevel.ERROR -> Level.ERROR
-                    ConsoleMessage.MessageLevel.WARNING -> Level.WARN
-                    ConsoleMessage.MessageLevel.TIP -> Level.INFO
-                    else -> Level.LOG
-                }
-                val entry = ConsoleParser.parse(level, m.message() ?: "", m.sourceId(), m.lineNumber())
-                console.add(entry)
-                onConsoleEntry(entry)
-                return true
-            }
+            // Deliberately no onConsoleMessage handling here: the injected bridge below is the
+            // single source for errors, so nothing is reported twice.
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean = true
 
             override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
                 return showDialog(message, null, result, null, false)
@@ -223,10 +141,46 @@ class PreviewView(private val activity: Activity) : LinearLayout(activity) {
         }
 
         webHost.removeAllViews()
-        webHost.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL))
+        webHost.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         webView = wv
-        applyWidth()
     }
+
+    /**
+     * Runs before any script on the page (no text is inserted into the HTML, so there is never
+     * any line-number drift to correct for). Forwards window.onerror, unhandledrejection and
+     * console.error to [RuntimeBridge], which turns each into one Diagnostic.
+     */
+    private fun installErrorBridge(wv: WebView) {
+        wv.addJavascriptInterface(RuntimeBridge(), BRIDGE_NAME)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(wv, BRIDGE_SCRIPT, setOf("*"))
+        }
+    }
+
+    private inner class RuntimeBridge {
+        @JavascriptInterface
+        fun report(json: String) {
+            post {
+                try {
+                    val o = JSONObject(json)
+                    val source = if (o.optString("source") == "console") Diagnostic.Source.CONSOLE else Diagnostic.Source.RUNTIME
+                    val rawMessage = o.optString("message", "Script error.")
+                    val rawFile = o.optString("file", "")
+                    var line = o.optInt("line", 0)
+                    val external = rawMessage.contains("Script error") || (rawFile.isNotEmpty() && ConsoleParser.fileFromSource(rawFile) == null)
+                    if (line <= 0) line = 1 // clamp: an unknown or 0 line still has to point somewhere
+                    val file = ConsoleParser.fileFromSource(rawFile) ?: currentFileHint
+                    val tip = ErrorHints.hintFor(rawMessage)
+                        ?: if (external) "This error came from a script loaded from outside your project, so the browser hides its details."
+                        else "Check the message above for the exact name or line that is causing this."
+                    onRuntimeDiagnostic(Diagnostic(file, line, o.optInt("column", 1).coerceAtLeast(1), rawMessage, tip, source))
+                } catch (t: Throwable) { /* a malformed report must never crash the app */ }
+            }
+        }
+    }
+
+    /** Set by MainActivity before each load, so a bridge report with no resolvable file still lands somewhere. */
+    var currentFileHint: String = "index.html"
 
     /** Shows alert, confirm or prompt as a Material dialog. Always answers the page. */
     private fun showDialog(message: String?, promptDefault: String?, result: JsResult, prompt: JsPromptResult?, hasCancel: Boolean): Boolean {
@@ -281,7 +235,7 @@ class PreviewView(private val activity: Activity) : LinearLayout(activity) {
     fun load(path: String) {
         val url = "https://${PreviewSecurity.HOST}/" + Uri.encode(path, "/")
         lastUrl = url
-        console.clear()
+        currentFileHint = path
         applySettings()
         webView?.loadUrl(url)
     }
@@ -293,16 +247,14 @@ class PreviewView(private val activity: Activity) : LinearLayout(activity) {
 
     fun reload() {
         val u = lastUrl
-        if (u != null) { console.clear(); applySettings(); webView?.loadUrl(u) }
+        if (u != null) { applySettings(); webView?.loadUrl(u) }
     }
 
     fun applySettings() {
         webView?.settings?.javaScriptEnabled = Prefs.runJavaScript
     }
 
-    fun showLint(issues: List<LintIssue>, file: String?) {
-        console.addLint(issues, file)
-    }
+    fun showDiagnostics(list: List<Diagnostic>) { diagnosticsPanel.show(list) }
 
     fun clearPreviewData() {
         try {
@@ -323,5 +275,47 @@ class PreviewView(private val activity: Activity) : LinearLayout(activity) {
             old?.stopLoading()
             old?.destroy()
         } catch (t: Throwable) { }
+    }
+
+    fun applyTheme(t: AppTheme) {
+        theme = t
+        setBackgroundColor(t.bg)
+        webHost.setBackgroundColor(if (t.dark) 0xFF111111.toInt() else 0xFFE0E0E0.toInt())
+        diagnosticsPanel.applyTheme(t)
+    }
+
+    companion object {
+        private const val BRIDGE_NAME = "__hpfBridge"
+        private val BRIDGE_SCRIPT = """
+            (function () {
+              function send(payload) {
+                try { window.$BRIDGE_NAME && window.$BRIDGE_NAME.report(JSON.stringify(payload)); } catch (e) {}
+              }
+              window.addEventListener('error', function (e) {
+                send({
+                  source: 'runtime',
+                  message: e.message || 'Script error.',
+                  file: e.filename || location.href,
+                  line: (typeof e.lineno === 'number') ? e.lineno : 0,
+                  column: (typeof e.colno === 'number') ? e.colno : 1
+                });
+              });
+              window.addEventListener('unhandledrejection', function (e) {
+                var reason = e.reason;
+                var msg = (reason && reason.message) ? reason.message : String(reason);
+                send({ source: 'runtime', message: 'Uncaught (in promise) ' + msg, file: location.href, line: 0, column: 1 });
+              });
+              var originalError = console.error;
+              console.error = function () {
+                try {
+                  var parts = Array.prototype.slice.call(arguments).map(function (a) {
+                    try { return (typeof a === 'string') ? a : JSON.stringify(a); } catch (e) { return String(a); }
+                  });
+                  send({ source: 'console', message: parts.join(' '), file: location.href, line: 0, column: 1 });
+                } catch (e) {}
+                if (originalError) originalError.apply(console, arguments);
+              };
+            })();
+        """.trimIndent()
     }
 }

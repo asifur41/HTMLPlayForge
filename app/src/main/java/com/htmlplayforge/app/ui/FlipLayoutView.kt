@@ -29,8 +29,6 @@ class FlipLayoutView(context: Context) : FrameLayout(context), PaneLayout {
     private var shown = false
 
     override val root: View get() = this
-    override var onReload: () -> Unit = {}
-    override var onConsoleToggle: () -> Unit = {}
     override var onBackToEditor: () -> Unit = {}
     override val isPreviewShown: Boolean get() = shown
 
@@ -58,11 +56,6 @@ class FlipLayoutView(context: Context) : FrameLayout(context), PaneLayout {
         header.addView(back)
         header.addView(back2, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         title.text = ""
-        val reload = Ui.iconButton(context, R.drawable.ic_refresh, theme.text, "Reload preview") { onReload() }
-        val console = Ui.iconButton(context, R.drawable.ic_console, theme.text, "Show or hide console") { onConsoleToggle() }
-        tintables.add(reload); tintables.add(console)
-        header.addView(reload)
-        header.addView(console)
         header.setOnTouchListener { _, ev -> swipe.onTouchEvent(ev); false }
         header.tag = back2
 

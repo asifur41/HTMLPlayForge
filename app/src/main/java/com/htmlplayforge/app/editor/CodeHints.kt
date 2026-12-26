@@ -105,9 +105,9 @@ object CodeHints {
         val gt = text.lastIndexOf('>', cursor - 1)
         if (lt > gt) {
             val inside = text.substring(lt + 1, cursor)
+            if (inside.startsWith("/")) return emptyList() // closing tag: never suggest a tag name or an attribute
             if (inside.none { it.isWhitespace() }) {
-                val w = inside.trimStart('/')
-                if (inside.startsWith("/")) return emptyList()
+                val w = inside
                 return TAGS.filter { it.startsWith(w, true) && it != w }.map {
                     if (it in HtmlScanner.VOID) Hint(it, "$it ", 0, w.length)
                     else Hint(it, "$it></$it>", it.length + 3, w.length)
